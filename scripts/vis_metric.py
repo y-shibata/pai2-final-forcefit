@@ -24,6 +24,33 @@ def socket_top_points(center, bore, outer, spacing=0.001):
     return np.column_stack((x[keep], y[keep], np.zeros(keep.sum()))) + center
 
 
+def compose_camera_pose(parent_pos, parent_quat, offset_pos, offset_quat):
+    """親リンクの姿勢と共通の取り付け位置・向きから、カメラのワールド姿勢を求める。
+
+    親とカメラの位置は [N, 3]、四元数は [N, 4]（w, x, y, z）。カメラの向きは ROS 規約。
+    """
+    parent = np.asarray(parent_quat, dtype=float)
+    mount = np.asarray(offset_quat, dtype=float)
+    parent_norm = np.linalg.norm(parent, axis=-1, keepdims=True)
+    mount_norm = np.linalg.norm(mount)
+    if not np.all(np.isfinite(parent_norm) & (parent_norm > 0)) or not np.isfinite(mount_norm) or mount_norm == 0:
+        raise ValueError("親リンクまたはカメラの取り付け向きの四元数が不正です")
+    parent = parent / parent_norm
+    mount = mount / mount_norm
+    w, xyz = parent[..., :1], parent[..., 1:]
+
+    # 取り付け位置を親の四元数で回し、親のワールド位置に足す。
+    offset = np.asarray(offset_pos, dtype=float)
+    t = 2 * np.cross(xyz, offset)
+    rotated = offset + w * t + np.cross(xyz, t)
+    pos = np.asarray(parent_pos, dtype=float) + rotated
+
+    # 四元数の積（親 × 取り付け）を実部とベクトル部に分けて計算する。
+    scalar = w * mount[0] - np.sum(xyz * mount[1:], axis=-1, keepdims=True)
+    vector = w * mount[1:] + mount[0] * xyz + np.cross(xyz, mount[1:])
+    return pos, np.concatenate((scalar, vector), axis=-1)
+
+
 def project_points(points, pos_w, quat_w_ros, intrinsics):
     """ワールド座標の点を、画像の右向き u、下向き v、カメラの前向き z に変換する。"""
     quat = np.asarray(quat_w_ros, dtype=float)

@@ -30,6 +30,38 @@ def test_custom_spacing_includes_points_exactly_on_margin():
     np.testing.assert_allclose(np.unique(points[:, 0]), [-0.004, -0.002, 0, 0.002, 0.004])
 
 
+def test_compose_camera_pose_without_parent_rotation():
+    # 既定の取り付け向きは丸めてある。投影には長さを 1 にそろえた四元数を使う。
+    mount = np.array([0.9763, 0, -0.2164, 0])
+    pos, quat = vis_metric.compose_camera_pose(
+        [[10, -5, 0.2]], [[1, 0, 0, 0]], [0.07, 0, 0.03], mount,
+    )
+    np.testing.assert_allclose(pos, [[10.07, -5, 0.23]])
+    np.testing.assert_allclose(quat, [mount / np.linalg.norm(mount)])
+
+
+def test_compose_camera_pose_rotates_offset_per_environment():
+    # 同じ取り付け位置でも、親が z 軸まわりに ±90 度回ると左右が逆になる。
+    c = np.sqrt(0.5)
+    parents = np.array([[c, 0, 0, c], [c, 0, 0, -c]], dtype=np.float32)
+    pos, quat = vis_metric.compose_camera_pose(
+        [[1, 2, 3], [-1, -2, 0]], parents, [0.07, 0.02, 0.03], [1, 0, 0, 0],
+    )
+    np.testing.assert_allclose(pos, [[0.98, 2.07, 3.03], [-0.98, -2.07, 0.03]])
+    np.testing.assert_allclose(quat, parents)
+
+
+def test_compose_camera_pose_rotation_order():
+    # 取り付けの x 回転で前方は -y、親の z 回転で +x になる。逆順なら -y のまま。
+    c = np.sqrt(0.5)
+    pos, quat = vis_metric.compose_camera_pose(
+        [[1, 2, 3]], [[c, 0, 0, c]], [0, 0, 0], [c, c, 0, 0],
+    )
+    np.testing.assert_allclose(quat, [[0.5, 0.5, 0.5, 0.5]])
+    u, v, z = vis_metric.project_points([[2, 2, 3]], pos[0], quat[0], K)
+    np.testing.assert_allclose([u[0], v[0], z[0]], [160, 120, 1])
+
+
 def test_project_from_above():
     # x 軸まわりに 180 度回すと、右が +x、上が +y、前が -z になる。
     points = [[0, 0, 0], [-0.1, 0, 0], [0.1, 0, 0], [0, 0.1, 0], [0, -0.1, 0]]
@@ -173,6 +205,23 @@ def test_look_at_ros_image_axes(eye, right, down):
     u, v, _ = vis_metric.project_points([center, right, down], eye, quat, K)
     assert u[1] > u[0] and v[1] == pytest.approx(v[0])
     assert v[2] > v[0] and u[2] == pytest.approx(u[0])
+
+
+def test_look_at_ros_matches_isaac_lab_view():
+    # Isaac Lab の Z-up の式で OpenGL カメラの後ろ、右、上を求める。
+    eye = np.array([0.47, -0.17, 0.24])
+    target = np.array([0.30, 0.0, 0.15])
+    distance = np.linalg.norm(eye - target)
+    back = (eye - target) / distance
+    right = np.cross([0, 0, 1], back)
+    right /= np.linalg.norm(right)
+    up = np.cross(back, right)
+    # 右・上にそれぞれ 1 cm ずらすと、ROS の画像では u が増え、v が減る。
+    points = [target, target + 0.01 * right, target + 0.01 * up]
+    u, v, z = vis_metric.project_points(points, eye, vis_metric.look_at_ros(eye, target), K)
+    np.testing.assert_allclose(u, [160, 160 + 200 * 0.01 / distance, 160])
+    np.testing.assert_allclose(v, [120, 120, 120 - 150 * 0.01 / distance])
+    np.testing.assert_allclose(z, distance)
 
 
 def test_look_at_same_position():

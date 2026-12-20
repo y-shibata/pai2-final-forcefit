@@ -213,15 +213,15 @@ peg = scene["peg"]
 
 cams = {}
 if NEED_IMAGES:
-    # 距離画像と同じ時点の姿勢を取得する。既定ではカメラの初期姿勢が返る。
+    # 可視率を記録するときだけ、RGB に加えて光軸方向の距離を取得する。
     data_types = ["rgb", "distance_to_image_plane"] if args.vis_log else ["rgb"]
     cams["front"] = Camera(CameraCfg(prim_path="/World/envs/env_.*/cam_front", width=args.img_w, height=args.img_h,
-                                     data_types=data_types, update_latest_camera_pose=args.vis_log,
+                                     data_types=data_types,
                                      spawn=sim_utils.PinholeCameraCfg(focal_length=args.front_focal)))
     # 手首カメラはグリッパーの付け根に取り付ける
     cams["wrist"] = Camera(CameraCfg(
         prim_path="/World/envs/env_.*/Robot/ee_link/Robotiq_2F_85/Robotiq_2F_85/base_link/wrist_cam",
-        width=args.img_w, height=args.img_h, data_types=data_types, update_latest_camera_pose=args.vis_log,
+        width=args.img_w, height=args.img_h, data_types=data_types,
         spawn=sim_utils.PinholeCameraCfg(focal_length=args.wrist_focal, clipping_range=(0.01, 10.0)),
         offset=CameraCfg.OffsetCfg(pos=tuple(args.wrist_pos), rot=wrist_rot, convention="ros")))
 report_cam = None
@@ -249,13 +249,21 @@ look = torch.tensor([[HOLE_XY[0], 0.0, TABLE_H + 0.05]], device=dev)
 if "front" in cams:
     # 報告用の eye, look は変更しない。真上・真下に近い場合だけ画像の上を +x に合わせる。
     front_eye = eye if args.front_eye == p.get_default("front_eye") else torch.tensor([args.front_eye], device=dev)
-    if math.dist(args.front_eye[:2], args.front_look[:2]) < 0.001:
+    near_vertical = math.dist(args.front_eye[:2], args.front_look[:2]) < 0.001
+    if near_vertical:
         quat = vis_metric.look_at_ros(args.front_eye, args.front_look)
         orientations = torch.tensor(quat, dtype=org.dtype, device=dev).repeat(N, 1)
         cams["front"].set_world_poses(positions=front_eye + org, orientations=orientations, convention="ros")
     else:
         front_look = look if args.front_look == p.get_default("front_look") else torch.tensor([args.front_look], device=dev)
         cams["front"].set_world_poses_from_view(front_eye + org, front_look + org)
+    if args.vis_log:
+        # 固定カメラは環境ごとに位置だけが異なる。投影用の姿勢は全フレームで使い回す。
+        front_pos = (front_eye + org).cpu().numpy()
+        if near_vertical:
+            front_quat = orientations.cpu().numpy()
+        else:
+            front_quat = np.broadcast_to(vis_metric.look_at_ros(args.front_eye, args.front_look), (N, 4))
 if report_cam is not None and args.cam_close:
     _e = torch.tensor([[HOLE_XY[0] + 0.015, -0.20, TABLE_H + 0.05]], device=dev)
     _l = torch.tensor([[HOLE_XY[0], 0.0, TABLE_H + 0.022]], device=dev)
@@ -356,13 +364,20 @@ def grab_images():
     return out
 
 
-def log_visibility(points, recs, fin, tcp_w, first_poses, last_poses):
-    """直前の grab_images と同じフレームで割合と位置を記録し、確認用の点を返す。"""
+def log_visibility(points, recs, fin):
+    """直前の grab_images と同じフレームで可視率を記録し、確認用の点を返す。"""
+    # 次の物理ステップに進む前に、撮影時のグリッパーの姿勢から手首カメラの姿勢を求める。
+    poses = {
+        "front": (front_pos, front_quat),
+        "wrist": vis_metric.compose_camera_pose(
+            robot.data.body_pos_w[:, ee].cpu().numpy(), robot.data.body_quat_w[:, ee].cpu().numpy(),
+            args.wrist_pos, wrist_rot,
+        ),
+    }
     shot_points = {}
     for name, camera in cams.items():
+        pos, quat = poses[name]
         data = camera.data
-        pos = data.pos_w.cpu().numpy()
-        quat = data.quat_w_ros.cpu().numpy()
         intrinsics = data.intrinsic_matrices.cpu().numpy()
         depth = data.output["distance_to_image_plane"].cpu().numpy()
         for i in range(N):
@@ -376,25 +391,7 @@ def log_visibility(points, recs, fin, tcp_w, first_poses, last_poses):
             recs[i]["occ_" + name].append(occ)
             if i == args.shot_env:
                 shot_points[name] = (u, v, labels)
-            if name == "wrist":
-                # 終了した環境の位置は更新しない。センサーの次の更新に備えてコピーする。
-                pose = (tcp_w[i].copy(), pos[i].copy())
-                first_poses.setdefault(i, pose)
-                last_poses[i] = pose
     return shot_points
-
-
-def check_wrist_motion(first_poses, last_poses):
-    """環境ごとに記録の両端を比べ、手先だけが動いた場合は記録を止める。"""
-    for i, (tcp_first, wrist_first) in first_poses.items():
-        tcp_last, wrist_last = last_poses[i]
-        tcp_mm = math.dist(tcp_first, tcp_last) * 1000
-        wrist_mm = math.dist(wrist_first, wrist_last) * 1000
-        if tcp_mm >= 10 and wrist_mm < 1:
-            raise RuntimeError(
-                f"環境 {i} で手首カメラの位置が更新されていない可能性があります。"
-                f"手先の移動量 {tcp_mm:.3f} mm、手首カメラの移動量 {wrist_mm:.3f} mm"
-            )
 
 
 VID = []
@@ -714,7 +711,6 @@ for rd in range(n_rounds):
     keys = ["tcp", "tcp_rel", "wrench", "finger", "action", "action_rel", "phase", "peg_z", "comp", "latch", "az"]
     if args.vis_log:
         keys.extend(["vis_front", "vis_wrist", "out_front", "out_wrist", "occ_front", "occ_wrist"])
-        first_poses, last_poses = {}, {}
         # 受け側は固定。穴の xy と下げ量 dzs を反映した実際の底面位置から、この回の上面を求める。
         bases = hole.data.root_pos_w.cpu().numpy()
         top_points = [vis_metric.socket_top_points(base + [0, 0, SOCK_H], BORE, BORE + 2 * WALL) for base in bases]
@@ -769,7 +765,7 @@ for rd in range(n_rounds):
         imgs = grab_images()
         tcp_c = tcp_pos.cpu()
         if args.vis_log:
-            shot_points = log_visibility(top_points, recs, fin, tcp_c.numpy(), first_poses, last_poses)
+            shot_points = log_visibility(top_points, recs, fin)
         obs_c = obs_w.cpu()
         tcp_local = (tcp_pos - org).cpu().numpy()
         tcp_rel = (tcp_pos - tcp_start).cpu().numpy()
@@ -917,9 +913,6 @@ for rd in range(n_rounds):
               + " max_push=" + str(round(info["max_push_N"], 1)) + "N" + (" assists=" + str(as_n[i]) if args.assist else ""), flush=True)
         if report_cam is not None and (ids[i] < args.shots or ids[i] == args.shot_env):
             save_plot(os.path.join(args.out, "shot_ep" + str(ids[i]) + "_plot.png"), recs[i], info)
-    if args.vis_log:
-        # 追従に問題があっても、原因を調べられるようにこの回の記録を保存してから検査する。
-        check_wrist_motion(first_poses, last_poses)
     print("[R] round " + str(rd) + " success=" + str(n_ok_rd) + "/" + str(sum(act)) + " frames=" + str(n) + " wall=" + str(round(time.time() - t_rd)) + "s", flush=True)
 
 if sock is not None:

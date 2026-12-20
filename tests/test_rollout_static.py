@@ -5,7 +5,8 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "snap_rollout_batch.py"
-TREE = ast.parse(SCRIPT.read_text(encoding="utf-8"), filename=str(SCRIPT))
+SOURCE = SCRIPT.read_text(encoding="utf-8")
+TREE = ast.parse(SOURCE, filename=str(SCRIPT))
 DEFAULTS = {
     "--front_eye": [0.47, -0.17, 0.24],
     "--front_look": [0.30, 0.0, 0.15],
@@ -38,12 +39,15 @@ def test_visibility_calls_and_camera_poses():
     calls = [node for node in ast.walk(TREE) if isinstance(node, ast.Call)]
     names = {ast.unparse(node.func) for node in calls}
     assert {"vis_metric.socket_top_points", "vis_metric.project_points", "vis_metric.classify_points",
-            "vis_metric.visibility_fractions", "vis_metric.look_at_ros", "vis_metric.overlay_points"} <= names
-    # 固定・手首の 2 台だけ、可視率を記録する場合に限って姿勢を更新する。
+            "vis_metric.visibility_fractions", "vis_metric.look_at_ros", "vis_metric.overlay_points",
+            "vis_metric.compose_camera_pose"} <= names
+    # 姿勢はスクリプトで求め、センサーには通常どおり画像と内部行列を任せる。
+    for unused in ("update_latest_camera_pose", "data.pos_w", "quat_w_ros", "check_wrist_motion",
+                   "first_poses", "last_poses"):
+        assert unused not in SOURCE
     cameras = [node for node in calls if ast.unparse(node.func) == "CameraCfg"]
-    updates = [ast.unparse(kw.value) for node in cameras for kw in node.keywords
-               if kw.arg == "update_latest_camera_pose"]
-    assert updates == ["args.vis_log", "args.vis_log"]
+    assert sum(kw.arg == "data_types" and ast.unparse(kw.value) == "data_types"
+               for node in cameras for kw in node.keywords) == 2
 
 
 def test_visibility_is_optional():
@@ -60,7 +64,7 @@ def test_visibility_is_optional():
     guarded = {ast.unparse(call.func) for node in ast.walk(TREE)
                if isinstance(node, ast.If) and ast.unparse(node.test) == "args.vis_log"
                for stmt in node.body for call in ast.walk(stmt) if isinstance(call, ast.Call)}
-    assert {"vis_metric.socket_top_points", "log_visibility", "check_wrist_motion"} <= guarded
+    assert {"vis_metric.socket_top_points", "log_visibility"} <= guarded
 
 
 def test_camera_metadata():
@@ -84,20 +88,19 @@ def test_default_wrist_rotation_is_preserved():
     assert {kw.arg: ast.unparse(kw.value) for kw in offset.keywords}["rot"] == "wrist_rot"
 
 
-def test_wrist_motion_check_after_saving():
-    functions = {node.name: node for node in TREE.body if isinstance(node, ast.FunctionDef)}
-    log = ast.unparse(functions["log_visibility"])
-    assert "data.pos_w" in log and "name == 'wrist'" in log
-    assert "tcp_w[i].copy()" in log and "pos[i].copy()" in log
-    assert "first_poses.setdefault(i, pose)" in log and "last_poses[i] = pose" in log
-    check = functions["check_wrist_motion"]
-    assert "tcp_mm >= 10 and wrist_mm < 1" in ast.unparse(check)
-    assert any(isinstance(node, ast.Raise) for node in ast.walk(check))
-    calls = {ast.unparse(node.func): node for node in ast.walk(TREE) if isinstance(node, ast.Call)}
-    assert "tcp_c.numpy()" in ast.unparse(calls["log_visibility"])
-    saved = [node.lineno for node in ast.walk(TREE) if isinstance(node, ast.Call)
-             and ast.unparse(node.func) == "np.savez" and "data.npz" in ast.unparse(node)]
-    assert calls["check_wrist_motion"].lineno > max(saved)
+def test_visibility_uses_current_link_pose():
+    log = next(node for node in TREE.body if isinstance(node, ast.FunctionDef) and node.name == "log_visibility")
+    compose = next(node for node in ast.walk(log) if isinstance(node, ast.Call)
+                   and ast.unparse(node.func) == "vis_metric.compose_camera_pose")
+    assert [ast.unparse(arg) for arg in compose.args] == [
+        "robot.data.body_pos_w[:, ee].cpu().numpy()", "robot.data.body_quat_w[:, ee].cpu().numpy()",
+        "args.wrist_pos", "wrist_rot",
+    ]
+    assert "data.intrinsic_matrices" in ast.unparse(log)
+    # 制御ループ内で撮影してから次の物理ステップに進むまでに投影する。
+    loop = next(node for node in ast.walk(TREE) if isinstance(node, ast.While) and "MAX_N" in ast.unparse(node.test))
+    lines = {ast.unparse(node.func): node.lineno for node in ast.walk(loop) if isinstance(node, ast.Call)}
+    assert lines["grab_images"] < lines["log_visibility"] < lines["ctrl_step"]
 
 
 def test_visibility_rejects_cutaway_before_launch():
