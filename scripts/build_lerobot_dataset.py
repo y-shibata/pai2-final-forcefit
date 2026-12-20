@@ -14,6 +14,11 @@ from PIL import Image
 
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
+if __package__:
+    from . import cam_blank
+else:
+    import cam_blank
+
 p = argparse.ArgumentParser()
 p.add_argument("--raw", nargs="+", required=True, help="peg_rollout.py の出力フォルダ（複数可）")
 p.add_argument("--root", required=True)
@@ -21,7 +26,14 @@ p.add_argument("--repo_id", default="local/ur3e_peg")
 p.add_argument("--with_force", type=int, default=1)
 p.add_argument("--max_episodes", type=int, default=0)
 p.add_argument("--fps", type=int, default=20)
+p.add_argument("--blank_cams", nargs="*", choices=cam_blank.CAMERA_NAMES, action="extend", default=[],
+               help="画像を黒くするカメラ名（複数可）")
 args = p.parse_args()
+try:
+    blank_cams = cam_blank.validate_blank_cams(args.blank_cams)
+except ValueError as exc:
+    p.error(str(exc))
+print("[D] blank_cams=" + (",".join(blank_cams) or "none"), flush=True)
 
 eps = []
 for r in args.raw:
@@ -59,13 +71,18 @@ for e in eps:
         st = np.concatenate([d["tcp_rel"][i], [d["finger"][i]]])
         if args.with_force:
             st = np.concatenate([st, d["wrench"][i]])
-        ds.add_frame({
+        frame = {
             "task": "insert the peg into the hole",
             "observation.images.front": np.array(Image.open(os.path.join(e, "front_" + str(i).zfill(4) + ".jpg"))),
             "observation.images.wrist": np.array(Image.open(os.path.join(e, "wrist_" + str(i).zfill(4) + ".jpg"))),
             "observation.state": st.astype(np.float32),
             "action": d["action_rel"][i].astype(np.float32),
-        })
+        }
+        # JPEG を読み込んでから、指定した画像だけを同じ形の黒画像に差し替える。
+        for name in blank_cams:
+            key = "observation.images." + name
+            frame[key] = cam_blank.blank_image(frame[key])
+        ds.add_frame(frame)
     ds.save_episode()
     kept += 1
     frames += n
@@ -74,5 +91,7 @@ for e in eps:
     if args.max_episodes and kept >= args.max_episodes:
         break
 ds.finalize()
+with open(os.path.join(args.root, "blank_cams.json"), "w", encoding="utf-8") as fh:
+    json.dump({"blank_cams": blank_cams}, fh)
 print("[D] DONE root=" + args.root + " episodes=" + str(kept) + " skipped_failed=" + str(skipped) + " frames=" + str(frames)
       + " state_dim=" + str(len(names)), flush=True)

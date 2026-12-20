@@ -14,13 +14,24 @@ import torch
 from lerobot.policies.act.modeling_act import ACTPolicy, ACTTemporalEnsembler
 from lerobot.processor.factory import load_pretrained_policy_processors
 
+if __package__:
+    from . import cam_blank
+else:
+    import cam_blank
+
 p = argparse.ArgumentParser()
 p.add_argument("--ckpt", required=True, help=".../checkpoints/<step>/pretrained_model")
 p.add_argument("--port", type=int, default=5555)
 p.add_argument("--device", default="cuda")
 p.add_argument("--n_action_steps", type=int, default=0, help="1 回の推論で使う行動の数（0 = 学習時の設定のまま）")
 p.add_argument("--ensemble", type=float, default=0.0, help="毎回推論して重ね合わせる係数（0 = 使わない。ACT の原論文は 0.01）")
+p.add_argument("--blank_cams", nargs="*", choices=cam_blank.CAMERA_NAMES, action="extend", default=[],
+               help="画像を黒くするカメラ名（複数可）")
 args = p.parse_args()
+try:
+    blank_cams = cam_blank.validate_blank_cams(args.blank_cams)
+except ValueError as exc:
+    p.error(str(exc))
 
 import json
 import os
@@ -103,6 +114,7 @@ srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 srv.bind(("127.0.0.1", args.port))
 srv.listen(1)
+print("[S] blank_cams=" + (",".join(blank_cams) or "none"), flush=True)
 print("[S] READY port=" + str(args.port), flush=True)
 conn, _ = srv.accept()
 conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -124,6 +136,9 @@ while True:
         if state_dim == 10:
             st = np.concatenate([st, m["wrench"].astype(np.float32)], axis=-1)
         nb = st.shape[0] if st.ndim == 2 else 0
+        # 通常の推論と中継のどちらでも、テンソルに変換する前に画像を差し替える。
+        for name in blank_cams:
+            m[name] = cam_blank.blank_image(m[name])
         batch = {
             "observation.images.front": to_img(m["front"]),
             "observation.images.wrist": to_img(m["wrist"]),

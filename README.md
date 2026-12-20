@@ -15,6 +15,12 @@ Physical AI 応用編2 最終課題。UR3e ＋ Robotiq 2F-85 で爪つきコネ�
 - `--wrist_pos X Y Z` と `--wrist_rot W X Y Z` で、取り付け先のリンクから見た手首カメラの位置（m）と向き（ROS の単位四元数）を指定する。
 - `--front_focal` と `--wrist_focal` は Isaac Lab の `PinholeCameraCfg.focal_length`（cm）に渡す。既定値はそれぞれ 24 と 12。
 
+### カメラの画像を黒くする
+
+`--blank_cams` に `front`（固定カメラ）や `wrist`（手首カメラ）を指定すると、入力数を変えずにその画像を全画素 0 にする。指定しない場合は両方の画像をそのまま使う。
+固定カメラだけで学習・評価するには、データ変換の `scripts/build_lerobot_dataset.py` と推論サーバーの `scripts/policy_server.py` の両方に `--blank_cams wrist` を付ける。変換時の指定はデータセット直下の `blank_cams.json` に残る。
+学習済みモデルがどちらのカメラに頼るかを調べるときは、推論サーバーだけに `--blank_cams front` と `--blank_cams wrist` を別々に指定して評価する。
+
 ### 可視率の記録と確認
 
 `--vis_log` を付けると、受け側の上面に置いた点をカメラごとに 20 Hz で判定する。
