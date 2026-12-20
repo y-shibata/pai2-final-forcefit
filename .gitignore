@@ -1,0 +1,15 @@
+# 生成物・大きいファイル（Ubuntu 機に置く）
+assets/ur3e_2f85.usda
+out/
+logs/
+data/
+data_fv/
+train/
+train_runpod/
+third_party/
+cache_openpi/
+tmp/
+__pycache__/
+*.pyc
+.venv*/
+assets/snap_socket/config.yaml
