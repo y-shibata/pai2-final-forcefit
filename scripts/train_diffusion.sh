@@ -11,6 +11,7 @@ export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 setsid nohup .venv-lerobot/bin/lerobot-train \
   --dataset.repo_id=local/ur3e_peg --dataset.root=$root \
   --policy.type=diffusion --policy.device=cuda --policy.push_to_hub=false \
+  --trackio.enable=false \
   --policy.n_obs_steps=2 --policy.horizon=16 --policy.n_action_steps=10 --policy.drop_n_last_frames=5 \
   --policy.crop_shape="[216, 288]" --policy.noise_scheduler_type=DDIM --policy.num_inference_steps=10 \
   --seed=${SEED:-1000} --steps=$steps --batch_size=$bs --num_workers=${WORKERS:-8} --save_freq=$save --log_freq=200 \

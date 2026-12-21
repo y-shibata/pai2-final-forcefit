@@ -11,6 +11,7 @@ export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 setsid nohup .venv-lerobot/bin/lerobot-train \
   --dataset.repo_id=local/ur3e_peg --dataset.root=$root \
   --policy.path=lerobot/smolvla_base --policy.device=${DEVICE:-cuda} --policy.push_to_hub=false \
+  --trackio.enable=false \
   --rename_map="{\"observation.images.front\": \"observation.images.camera1\", \"observation.images.wrist\": \"observation.images.camera2\"}" \
   --seed=${SEED:-1000} --steps=$steps --batch_size=$bs --num_workers=${WORKERS:-8} --save_freq=$save --log_freq=${LOGF:-200} \
   --output_dir=$B/train/$name --job_name=$name \

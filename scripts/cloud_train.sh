@@ -10,6 +10,12 @@ steps=${1:-12000}
 bs=${2:-32}
 export PATH=$HOME/.local/bin:$PATH
 [ -x .venv-lerobot/bin/lerobot-train ] || scripts/setup_train_env.sh
+# 既存の環境も、GPU の確認や追加インストールの前に版を確かめる。
+lerobot_version=$(.venv-lerobot/bin/python -c 'from importlib.metadata import version; print(version("lerobot"))' 2>/dev/null) || lerobot_version=不明
+if [ "$lerobot_version" != "0.7.1" ]; then
+  echo "LeRobot 0.7.1 が必要です（現在の版は ${lerobot_version}）。.venv-lerobot を削除して作り直してください。" >&2
+  exit 2
+fi
 # GPU が見えないとき（GPU ドライバが古い機体）は、CUDA 12.8 向けの PyTorch に入れ替える
 if ! .venv-lerobot/bin/python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)"; then
   uv pip install --python .venv-lerobot/bin/python --reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu128
@@ -20,7 +26,7 @@ D=${DATA:-ur3e_peg}
 if [ "${POLICY:-act}" = "smolvla" ]; then
   # SmolVLA: POLICY=smolvla。ONLY=force か ONLY=noforce で片方だけ起動できる（GPU のメモリを見てから 2 本目を足すため）
   .venv-lerobot/bin/python -c "import transformers, num2words" 2>/dev/null \
-    || uv pip install --python .venv-lerobot/bin/python "lerobot[smolvla]==0.7.0"
+    || uv pip install --python .venv-lerobot/bin/python "lerobot[training,smolvla]==0.7.1"
   [ "${ONLY:-force}" = "force" ] && scripts/train_smolvla.sh smolvla_force${TAG} data/${D}_force $steps $bs 5000
   [ "${ONLY:-noforce}" = "noforce" ] && scripts/train_smolvla.sh smolvla_noforce${TAG} data/${D}_noforce $steps $bs 5000
   exit 0
@@ -28,7 +34,7 @@ fi
 if [ "${POLICY:-act}" = "xvla" ]; then
   # X-VLA: POLICY=xvla。ONLY=force か ONLY=noforce で片方だけ起動できる
   .venv-lerobot/bin/python -c "import transformers" 2>/dev/null \
-    || uv pip install --python .venv-lerobot/bin/python "lerobot[xvla]==0.7.0"
+    || uv pip install --python .venv-lerobot/bin/python "lerobot[training,xvla]==0.7.1"
   [ "${ONLY:-force}" = "force" ] && scripts/train_xvla.sh xvla_force${TAG} data/${D}_force $steps $bs ${SAVE:-5000}
   [ "${ONLY:-noforce}" = "noforce" ] && scripts/train_xvla.sh xvla_noforce${TAG} data/${D}_noforce $steps $bs ${SAVE:-5000}
   exit 0

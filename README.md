@@ -9,7 +9,11 @@ Physical AI 応用編2 最終課題。UR3e ＋ Robotiq 2F-85 で爪つきコネ�
 最初のコミットは、2026 年 11 月に作った試作をそのまま取り込んだもの。学習済みの重み・データ・第三者のコードは含めない。
 結果はシミュレーターの中だけのもので、実機では確かめていない。
 
-これまでの評価（E0〜E2）は Isaac Lab 2.3.2 で行った。Isaac Lab 3.1.0 で改めて評価し、結果を取り直す。
+学習環境にも、推論サーバーを起動する Python（`LEROBOT_PY`）の環境にも、LeRobot 0.7.1 を入れる。
+0.7.0 で作った `.venv-lerobot` は削除して作り直す。`scripts/cloud_train.sh` は LeRobot の版が 0.7.1 と異なると停止する。
+ACT・SmolVLA・Diffusion Policy・X-VLA・π0.5 の学習スクリプトは、`--trackio.enable=false` で Trackio による学習の記録を止める。
+
+これまでの評価（E0〜E2）は Isaac Lab 2.3.2 と LeRobot 0.7.0 で行った。Isaac Lab 3.1.0 で改めて評価し、結果を取り直す。
 2.3.2 向けのコードは Git の履歴に残っている（タグ名は `isaaclab-2.3.2` を予定）。
 
 ## シミュレーターの起動

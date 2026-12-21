@@ -11,6 +11,7 @@ export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 setsid nohup .venv-lerobot/bin/lerobot-train \
   --dataset.repo_id=local/ur3e_peg --dataset.root=$root \
   --policy.path=lerobot/pi05_base --policy.device=${DEVICE:-cuda} --policy.push_to_hub=false \
+  --trackio.enable=false \
   --policy.dtype=${DTYPE:-bfloat16} --policy.gradient_checkpointing=${GC:-true} \
   --policy.freeze_vision_encoder=false --policy.train_expert_only=${EXPERT_ONLY:-false} \
   --rename_map="{\"observation.images.front\": \"observation.images.base_0_rgb\", \"observation.images.wrist\": \"observation.images.left_wrist_0_rgb\"}" \

@@ -11,6 +11,7 @@ export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 setsid nohup .venv-lerobot/bin/lerobot-train \
   --dataset.repo_id=local/ur3e_peg --dataset.root=$root \
   --policy.path=lerobot/xvla-base --policy.device=${DEVICE:-cuda} --policy.push_to_hub=false \
+  --trackio.enable=false \
   --policy.dtype=${DTYPE:-bfloat16} --policy.action_mode=auto \
   --policy.freeze_vision_encoder=false --policy.freeze_language_encoder=false \
   --policy.train_policy_transformer=true --policy.train_soft_prompts=true \

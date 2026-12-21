@@ -10,6 +10,7 @@ export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
 setsid nohup .venv-lerobot/bin/lerobot-train \
   --dataset.repo_id=local/ur3e_peg --dataset.root=$root \
   --policy.type=act --policy.device=cuda --policy.push_to_hub=false \
+  --trackio.enable=false \
   --policy.chunk_size=40 --policy.n_action_steps=8 \
   --seed=${SEED:-1000} --steps=$steps --batch_size=$bs --num_workers=8 --save_freq=$save --log_freq=200 \
   --output_dir=$B/train/$name --job_name=$name \
