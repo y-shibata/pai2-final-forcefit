@@ -255,6 +255,7 @@ if NEED_IMAGES:
     scene_cfg.wrist = CameraCfg(
         prim_path="{ENV_REGEX_NS}/Robot/ee_link/Robotiq_2F_85/Robotiq_2F_85/base_link/wrist_cam",
         width=args.img_w, height=args.img_h, data_types=data_types, renderer_cfg=camera_renderer(),
+        update_latest_camera_pose=True,  # 描画前に手首の動きをカメラの姿勢に反映する。
         spawn=sim_utils.PinholeCameraCfg(focal_length=args.wrist_focal, clipping_range=(0.01, 10.0)),
         offset=CameraCfg.OffsetCfg(pos=tuple(args.wrist_pos), rot=wxyz_to_xyzw(wrist_rot), convention="ros"),
     )

@@ -169,6 +169,16 @@ def test_lab3_camera_boundary(script):
     assert "c.data.output['rgb'].torch[..., :3]" in ast.unparse(script)
 
 
+def test_only_wrist_camera_updates_pose(script):
+    # 代入先で手首カメラを特定し、ほかのカメラでは引数の指定自体がないことを確かめる。
+    wrist = next(node.value for node in ast.walk(script) if isinstance(node, ast.Assign)
+                 and ast.unparse(node.targets[0]) == "scene_cfg.wrist")
+    updates = [(node, ast.unparse(kw.value)) for node in ast.walk(script)
+               if isinstance(node, ast.Call) and ast.unparse(node.func) == "CameraCfg"
+               for kw in node.keywords if kw.arg == "update_latest_camera_pose"]
+    assert updates == [(wrist, "True")]
+
+
 def test_camera_arguments():
     options = arguments(TREE)
     for flag, default in DEFAULTS.items():
@@ -189,7 +199,7 @@ def test_visibility_calls_and_camera_poses():
             "vis_metric.visibility_fractions", "vis_metric.look_at_ros", "vis_metric.overlay_points",
             "vis_metric.compose_camera_pose"} <= names
     # 姿勢はスクリプトで求め、センサーには通常どおり画像と内部行列を任せる。
-    for unused in ("update_latest_camera_pose", "data.pos_w", "quat_w_ros", "check_wrist_motion",
+    for unused in ("data.pos_w", "quat_w_ros", "check_wrist_motion",
                    "first_poses", "last_poses"):
         assert unused not in SOURCE
     cameras = [node for node in calls if ast.unparse(node.func) == "CameraCfg"]
