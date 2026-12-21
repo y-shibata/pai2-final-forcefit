@@ -13,7 +13,7 @@ import pytest
 
 from scripts import eval_queue_e2
 from scripts.e2_conditions import conditions
-from test_eval_e2_run import assert_gone, checked_children, python
+from test_eval_e2_run import CONSENT, assert_gone, checked_children, python
 
 
 def test_group_selection(monkeypatch):
@@ -24,6 +24,20 @@ def test_group_selection(monkeypatch):
     assert command == [sys.executable, "-B", "scripts/eval_e2.py"]
     assert eval_queue_e2.main(["cut", "top", "cut"])[0] == table["cut"] + table["top"]
     assert eval_queue_e2.main(["top", "other"]) == 2
+
+
+@pytest.mark.parametrize("consent", [CONSENT, {}])
+def test_queue_passes_launch_environment_unchanged(monkeypatch, consent):
+    # キューが、指定された同意の値を変えたり未設定の変数を補ったりしないことを確かめる。
+    env = {"ISAACLAB_DIR": "my lab", "ISAAC_ENV": "my env", **consent}
+    monkeypatch.setattr(os, "environ", env.copy())
+    command = python(f"""
+import os
+assert all(os.environ.get(name) == value for name, value in {env!r}.items())
+assert all(name not in os.environ for name in {tuple(CONSENT.keys() - consent.keys())!r})
+""")
+    with checked_children():
+        assert eval_queue_e2.run_queue(conditions()["top"][:1], command, wait_seconds=0) == 0
 
 
 def test_queue_keeps_ignored_hup(monkeypatch):

@@ -24,6 +24,8 @@ from scripts.e2_conditions import find_condition
 BASE = "e2_base_act_force_s301"
 NOFORCE = "e2_base_act_noforce_s301"
 TOP = "e2_top_act_force_s301"
+# 実行機の設定を使わず、固定値への書き換えも検出できるようにする。
+CONSENT = {"OMNI_KIT_ACCEPT_EULA": "test-kit", "ACCEPT_EULA": "test-eula", "PRIVACY_CONSENT": "test-privacy"}
 
 
 def python(code, *args):
@@ -89,7 +91,7 @@ def checked_children():
             return killpg(pgid, sig)
         except PermissionError:
             # 子だけの試験では Popen に届ける。孫の番号へは一切送信しない。
-            if leader.args[0] == "/bin/bash":
+            if str(eval_e2.ROOT / "grandchild") in leader.args:
                 (eval_e2.ROOT / "group_denied").write_text(signal.Signals(sig).name)
                 raise
             leader.send_signal(sig)
@@ -149,11 +151,17 @@ def copy_exclusive(source, target):
 def root(monkeypatch):
     with TemporaryDirectory() as tmp:
         path = Path(tmp)
+        (path / "isaac_ws/IsaacLab3").mkdir(parents=True)
         monkeypatch.setattr(eval_e2, "ROOT", path)
         monkeypatch.setattr(os, "link", copy_exclusive)
-        monkeypatch.setattr(os, "environ", {"TMPDIR": tmp, "PROTO": tmp, "HOME": tmp})
+        monkeypatch.setattr(os, "environ", {"TMPDIR": tmp, "PROTO": tmp, "HOME": tmp, **CONSENT})
         monkeypatch.setattr(eval_e2.Monitor, "git_output", lambda *args: None)
         yield path
+
+
+def fake_process_os(**kwargs):
+    # プロセス操作を模擬しても、起動前の確認には試験用の環境と Python を使う。
+    return SimpleNamespace(environ=os.environ, access=os.access, X_OK=os.X_OK, **kwargs)
 
 
 def run(case, server_cmd=None, rollout_cmd=None, *, record=False, timeout=2, finish_timeout=2, stop_timeout=0.1):
@@ -162,9 +170,75 @@ def run(case, server_cmd=None, rollout_cmd=None, *, record=False, timeout=2, fin
         status = eval_e2.run_condition(
             row, lambda path: server_cmd or server(), rollout_cmd or rollout(out), out=out, ckpt=ckpt,
             data=eval_e2.ROOT / row.data.replace("@PROTO@", str(eval_e2.ROOT)), record=record,
+            rollout_cwd=eval_e2.ROOT / "isaac_ws/IsaacLab3",
             poll_interval=0.01, ready_timeout=timeout, stop_timeout=stop_timeout, finish_timeout=finish_timeout,
         )
     return status, children
+
+
+@pytest.mark.parametrize("missing", [*CONSENT, "all", "python", "not_executable"])
+def test_main_checks_environment_before_start(root, monkeypatch, capsys, missing):
+    _, out, _ = prepare(root, TOP)
+    executable = root / "isaac_ws/IsaacLab3/.venv/bin/python"
+    if missing != "python":
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        executable.chmod(0o600 if missing == "not_executable" else 0o700)
+    if missing == "all":
+        for name in CONSENT:
+            os.environ[name] = ""
+    elif missing in CONSENT:
+        del os.environ[missing]
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: pytest.fail("子を起動しました"))
+    assert eval_e2.main([TOP]) == 2
+    assert not out.exists()
+    error, = capsys.readouterr().err.splitlines()
+    if missing in ("python", "not_executable"):
+        assert "bin/python" in error
+    else:
+        # ACCEPT_EULA は別の変数名にも含まれるため、名前ごとに照合する。
+        names = set(error.replace(",", " ").split()) & CONSENT.keys()
+        assert names == (set(CONSENT) if missing == "all" else {missing})
+    assert all(value not in error for value in CONSENT.values())
+
+
+@pytest.mark.parametrize("parent_telemetry", [None, "0"])
+def test_main_launches_only_rollout_in_lab(root, monkeypatch, parent_telemetry):
+    row, out, _ = prepare(root, TOP)
+    lab = root / "my lab"
+    lab.mkdir()
+    executable = root / "my env/bin/python"
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    executable.chmod(0o700)
+    os.environ.update(ISAACLAB_DIR=str(lab), ISAAC_ENV=str(root / "my env"))
+    telemetry = "NVIDIA_OMNIVERSE_PRODUCT_TELEMETRY_DISABLED"
+    if parent_telemetry is not None:
+        os.environ[telemetry] = parent_telemetry
+    monkeypatch.setattr(eval_e2, "find_condition", lambda name: row)
+    popen = subprocess.Popen
+
+    def start(command, **kwargs):
+        # 実際に起動する直前でコマンドだけを差し替え、作業ディレクトリと環境は子で検査する。
+        if command[1] == "scripts/policy_server.py":
+            assert kwargs["cwd"] is None
+            assert kwargs["env"].get(telemetry) == parent_telemetry
+            return popen(server(("wrist",)), **kwargs)
+        assert command[:2] == [str(executable), str(root / "scripts/snap_rollout_batch.py")]
+        check = f"""
+import os
+assert Path.cwd() == Path({str(lab)!r}).resolve()
+assert os.environ["PYTHONUNBUFFERED"] == "1"
+assert os.environ[{telemetry!r}] == "1"
+assert all(os.environ.get(name) == value for name, value in {CONSENT!r}.items())
+"""
+        return popen(rollout(out, before_done=check), **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", start)
+    with checked_children() as children:
+        assert eval_e2.main([TOP]) == 0
+    assert len(children) == 2
+    assert os.environ.get(telemetry) == parent_telemetry
 
 
 @pytest.mark.parametrize("name, changes, dirty", [(BASE, None, None), (TOP, b"", False), (TOP, b" M file", True)])
@@ -309,7 +383,7 @@ def test_queue_stops_when_leader_is_already_reaped(root, monkeypatch, capsys, mi
     leaders = {}
     signals = []
 
-    def start(self, command, log):
+    def start(self, command, log, *, cwd=None, simulator=False):
         child = SimpleNamespace(pid=1001 + len(leaders), returncode=None)
         leaders[log.name] = child
 
@@ -327,7 +401,7 @@ def test_queue_stops_when_leader_is_already_reaped(root, monkeypatch, capsys, mi
             raise ChildProcessError
         return SimpleNamespace(si_pid=pid, si_code=1, si_status=1)
 
-    fake_os = SimpleNamespace(waitid=waitid, P_PID=1, WEXITED=1, WNOHANG=2, WNOWAIT=4, CLD_EXITED=1,
+    fake_os = fake_process_os(waitid=waitid, P_PID=1, WEXITED=1, WNOHANG=2, WNOWAIT=4, CLD_EXITED=1,
                               killpg=lambda pid, sig: signals.append((pid, sig)))
     monkeypatch.setattr(eval_e2, "os", fake_os)
     monkeypatch.setattr(eval_e2.Monitor, "start", start)
@@ -355,7 +429,7 @@ def test_status_permission_error_stops_both_children(root, monkeypatch, capsys, 
     leaders = {}
     events = {}
 
-    def start(self, command, log):
+    def start(self, command, log, *, cwd=None, simulator=False):
         child = Mock(pid=1001 + len(leaders), returncode=None)
         leaders[log.name] = child
         events[child.pid] = []
@@ -379,7 +453,7 @@ def test_status_permission_error_stops_both_children(root, monkeypatch, capsys, 
                 raise PermissionError
         return None
 
-    fake_os = SimpleNamespace(waitid=waitid, P_PID=1, WEXITED=1, WNOHANG=2, WNOWAIT=4,
+    fake_os = fake_process_os(waitid=waitid, P_PID=1, WEXITED=1, WNOHANG=2, WNOWAIT=4,
                               killpg=lambda pid, sig: events[pid].append(sig))
     monkeypatch.setattr(eval_e2, "os", fake_os)
     monkeypatch.setattr(eval_e2.Monitor, "start", start)
@@ -403,7 +477,7 @@ def test_status_error_before_ready(root, monkeypatch, capsys, backend, error):
     case = prepare(root)
     child = Mock(pid=1001, returncode=None)
     child.wait.side_effect = lambda timeout: setattr(child, "returncode", -signal.SIGKILL)
-    fake_os = SimpleNamespace(killpg=Mock())
+    fake_os = fake_process_os(killpg=Mock())
     monkeypatch.setattr(eval_e2, "os", fake_os)
     # 機体に依存せず、通知の登録と poll のそれぞれで失敗させる。
     if backend == "kqueue":
@@ -438,10 +512,11 @@ def test_interrupted_git_stops_waiting_after_signal_denial(capsys):
     git.terminate.side_effect = PermissionError
     git.kill.side_effect = PermissionError
     git.wait.side_effect = subprocess.TimeoutExpired("git", 0.01)
-    with TemporaryDirectory() as tmp, patch.object(subprocess, "Popen", return_value=git) as start:
+    with TemporaryDirectory() as tmp, patch.object(subprocess, "Popen", return_value=git) as start, \
+            patch.object(os, "environ", dict(CONSENT)):
         root = Path(tmp)
         row, out, ckpt = prepare(root)
-        status = eval_e2.run_condition(row, lambda path: [], [], out=out, ckpt=ckpt,
+        status = eval_e2.run_condition(row, lambda path: [], python("pass"), out=out, ckpt=ckpt, rollout_cwd=root,
                                        data=root / row.data.replace("@PROTO@", tmp), stop_timeout=0.01)
         assert status == 10 and not (out / "done.json").exists()
         assert start.call_count == 1 and start.call_args.args[0][0] == "git"
@@ -463,7 +538,7 @@ def test_unstoppable_rollout_does_not_block_server(root, monkeypatch, capsys, de
     rollout_child.wait.side_effect = subprocess.TimeoutExpired("rollout", 0.01)
     calls = []
 
-    def start(self, command, log):
+    def start(self, command, log, *, cwd=None, simulator=False):
         if log.name == "server.log":
             return server_child
         self.mark_signal(signal.SIGTERM, None)
@@ -478,7 +553,7 @@ def test_unstoppable_rollout_does_not_block_server(root, monkeypatch, capsys, de
         server_child.returncode = -signal.SIGKILL
 
     server_child.wait.side_effect = reap_server
-    fake_os = SimpleNamespace(waitid=lambda *args: None, P_PID=1, WEXITED=1, WNOHANG=2, WNOWAIT=4, killpg=send)
+    fake_os = fake_process_os(waitid=lambda *args: None, P_PID=1, WEXITED=1, WNOHANG=2, WNOWAIT=4, killpg=send)
     monkeypatch.setattr(eval_e2, "os", fake_os)
     monkeypatch.setattr(eval_e2.Monitor, "start", start)
     monkeypatch.setattr(eval_e2.Monitor, "wait_ready", lambda *args: 0)
@@ -512,7 +587,7 @@ def test_denied_term_tries_group_kill_before_reaping(root, monkeypatch):
 
     child.kill.side_effect = lambda: events.append("kill")
     child.wait.side_effect = wait
-    fake_os = SimpleNamespace(waitid=lambda *args: None, P_PID=1, WEXITED=1, WNOHANG=2, WNOWAIT=4, killpg=send)
+    fake_os = fake_process_os(waitid=lambda *args: None, P_PID=1, WEXITED=1, WNOHANG=2, WNOWAIT=4, killpg=send)
     monkeypatch.setattr(eval_e2, "os", fake_os)
     monkeypatch.setattr(eval_e2.Monitor, "start", lambda *args: child)
     monkeypatch.setattr(eval_e2.Monitor, "wait_ready", lambda *args: 6)
@@ -546,7 +621,7 @@ def test_rejected_rollout_group_does_not_skip_server(root, capsys):
         # 両方とも孫のいない偽の子。評価は正常に終わっても完了にはしない。
         with patch.object(os, "killpg", refuse_rollout):
             status = eval_e2.run_condition(
-                row, lambda path: server(), rollout(out), out=out, ckpt=ckpt,
+                row, lambda path: server(), rollout(out), out=out, ckpt=ckpt, rollout_cwd=root,
                 data=root / row.data.replace("@PROTO@", str(root)), poll_interval=0.01, ready_timeout=2,
             )
         server_child, rollout_child = children
@@ -707,6 +782,9 @@ def test_existing_output_is_untouched(root, done, expected):
         out.mkdir(parents=True)
         (out / "rollout.log").write_text("[R] DONE\n")
         (out / "condition.json").write_text("original")
+    # 既存の出力を確認するだけなら、起動用の同意変数がなくても結果は変わらない。
+    for name in CONSENT:
+        del os.environ[name]
     before = {p: p.read_bytes() for p in out.rglob("*") if p.is_file()}
     assert run(case) == (expected, [])
     assert {p: p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
@@ -967,8 +1045,8 @@ def require_group_signals():
             pytest.skip("グループ送信が許可されていないため、孫を起動しません")
 
 
-def bash_rollout(pid_file, ignore_term):
-    """実際の起動と同様、bash を残してその子で Python を動かす。"""
+def rollout_with_worker(pid_file, ignore_term):
+    """評価用の Python がさらに子を起動した場合を再現する。"""
     grandchild = python("""
 import os, signal, sys
 from pathlib import Path
@@ -983,7 +1061,7 @@ signal.alarm(4)
 Path(sys.argv[1]).write_text(str(os.getpid()))
 signal.pause()
 """, pid_file, ignore_term)
-    return ["/bin/bash", "-c", '"$@"; exit "$?"', "rollout", *grandchild]
+    return python("import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))", *grandchild)
 
 
 def assert_gone(pid_file, timeout=2):
@@ -1011,22 +1089,23 @@ def check_grandchild(pid_file, status):
 
 
 @pytest.mark.parametrize("ignore_term", [False, True])
-def test_server_failure_stops_bash_and_grandchild(root, ignore_term, monkeypatch):
+def test_server_failure_stops_rollout_and_grandchild(root, ignore_term, monkeypatch):
     require_group_signals()
     case = prepare(root)
     pid_file = root / "grandchild"
     command = server(after_ready=wait_for_file(pid_file) + "sys.exit(1)")
+    rollout_cmd = rollout_with_worker(pid_file, ignore_term)
     signals = []
     send = eval_e2.signal_group
 
     def checked_send(child, sig):
-        if child.args[0] == "/bin/bash" and sig:
+        if child.args == rollout_cmd and sig:
             assert child.returncode is None
             signals.append(sig)
         return send(child, sig)
 
     monkeypatch.setattr(eval_e2, "signal_group", checked_send)
-    status, children = run(case, command, bash_rollout(pid_file, ignore_term))
+    status, children = run(case, command, rollout_cmd)
     check_grandchild(pid_file, status)
     assert status == 9 and len(children) == 2 and signals[0] == signal.SIGTERM
     if ignore_term:
@@ -1049,7 +1128,7 @@ def signal_target():
     if mode in ("ignored", "single"):
         command = rollout(out, count=row.episodes, before_done=wait_for_file(root / "finish"))
     else:
-        command = bash_rollout(root / "grandchild", mode == "ignore_term")
+        command = rollout_with_worker(root / "grandchild", mode == "ignore_term")
     eval_e2.build_rollout_command = lambda *args: command
     eval_e2.run_condition = partial(eval_e2.run_condition, stop_timeout=0.15, poll_interval=0.01)
     with checked_children() as children:
@@ -1091,7 +1170,7 @@ signal.signal(signal.SIGHUP, signal.SIG_IGN)
 os.execv(sys.argv[1], sys.argv[1:])
 """, *command)
     with checked_children():
-        runner = subprocess.Popen(command, env={"HOME": str(root), "PROTO": str(root), "TMPDIR": str(root)})
+        runner = subprocess.Popen(command, env=dict(os.environ))
         deadline = time.monotonic() + 4
         while not (marker.is_file() and marker.stat().st_size):
             assert runner.poll() is None and time.monotonic() < deadline

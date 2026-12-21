@@ -26,6 +26,23 @@ def test_shell_syntax_and_paths(name, source):
     assert "/Users/" not in source and "/home/" not in source
 
 
+def test_adm_run_syntax_and_launch():
+    # 起動時と停止前に同じパスを使い、ログは親が先に空にする。
+    script = SCRIPTS / "adm_run.sh"
+    subprocess.run(["/bin/bash", "-n", str(script)], check=True)
+    source = script.read_text(encoding="utf-8")
+    assert "isaaclab.sh" not in source and "bin/activate" not in source
+    assert '${ISAACLAB_DIR:-$HOME/isaac_ws/IsaacLab3}' in source
+    assert '${ISAAC_ENV:-$ISAACLAB_DIR/.venv}' in source
+    assert 'cd "$ISAACLAB_DIR"' in source
+    launch = 'setsid nohup "$ISAAC_ENV/bin/python" "$script_path"'
+    assert source.index(': > "$log" || exit 1') < source.index(launch)
+    assert 'grep -Fq -- "$script_path "' in source
+    for name in ("OMNI_KIT_ACCEPT_EULA", "ACCEPT_EULA", "PRIVACY_CONSENT"):
+        assert "${" + name + ":-}" in source
+        assert not re.search(rf"\b{name}\s*=", source)
+
+
 @pytest.mark.parametrize("name, options", [
     ("e2_top_act_force_s301", ["--blank_cams", "wrist", "--ensemble", "0.01"]),
     ("e2_base_smolvla_noforce_s302", ["--n_action_steps", "10"]),
@@ -41,12 +58,9 @@ def test_server_command(name, options):
 @pytest.mark.parametrize("layout, record", [("top", True), ("base", False)])
 def test_rollout_command(layout, record):
     row = find_condition(f"e2_{layout}_act_force_s301")
-    command = eval_e2.build_rollout_command(row, "my output", Path("my proto"), "my lab", "my env", record)
-    assert command[:2] == ["/bin/bash", "-c"]
-    subprocess.run(["/bin/bash", "-n", "-c", command[2]], check=True)
-    assert command[2] == 'cd "$1" && source "$2/bin/activate" && PYTHONUNBUFFERED=1 exec ./isaaclab.sh -p "${@:3}"'
-    assert command[3:] == [
-        "eval_e2", "my lab", "my env", str(SCRIPTS / "snap_rollout_batch.py"),
+    command = eval_e2.build_rollout_command(row, "my output", Path("my proto"), Path("my env"), record)
+    assert command == [
+        "my env/bin/python", str(SCRIPTS / "snap_rollout_batch.py"),
         "--usd", "my proto/assets/ur3e_2f85.usda", "--out", "my output", "--controller", "remote",
         "--port", str(row.port), "--episodes", "50", "--num_envs", "25", "--seed", "301",
         "--force_noise", "0.5", "--sock_dz_mm", "6", "--max_offset_mm", "1", "--shots", "2",
@@ -54,10 +68,15 @@ def test_rollout_command(layout, record):
     ] + (["--record"] if record else [])
 
 
-@pytest.mark.parametrize("custom", [False, True])
-def test_main_paths_and_record(monkeypatch, custom):
+@pytest.mark.parametrize("lab, venv", [(None, None), ("my lab", None), ("my lab", "my env"), (None, "my env")])
+def test_main_paths_and_record(monkeypatch, lab, venv):
     # 既定値も上書きも、実行機の設定やファイルを参照せずに確かめる。
-    env = dict(PROTO="p", ISAACLAB_DIR="lab", ISAAC_ENV="env", LEROBOT_PY="python", RECORD="1") if custom else {}
+    custom = bool(lab or venv)
+    env = dict(PROTO="p", LEROBOT_PY="python", RECORD="1") if custom else {}
+    if lab:
+        env["ISAACLAB_DIR"] = lab
+    if venv:
+        env["ISAAC_ENV"] = venv
     monkeypatch.setattr(eval_e2, "os", SimpleNamespace(environ=env))
     monkeypatch.setattr(Path, "home", lambda: Path("home"))
     monkeypatch.setattr(eval_e2, "run_condition", lambda row, build, rollout, **kw: (build(kw["ckpt"]), rollout, kw))
@@ -72,6 +91,8 @@ def test_main_paths_and_record(monkeypatch, custom):
     assert server[3] == str(options["ckpt"])
     assert options["out"] == SCRIPTS.parent / "out/e2" / name
     assert options["record"] == ("--record" in rollout) == custom
-    paths = ["lab", "env"] if custom else ["home/isaac_ws/IsaacLab", "home/isaac_ws/env_isaaclab"]
-    assert rollout[4:6] == [str(root / path) for path in paths]
+    lab_dir = root / (lab or "home/isaac_ws/IsaacLab3")
+    isaac_env = root / venv if venv else lab_dir / ".venv"
+    assert options["rollout_cwd"] == lab_dir
+    assert rollout[:2] == [str(isaac_env / "bin/python"), str(SCRIPTS / "snap_rollout_batch.py")]
     assert eval_e2.main([]) == eval_e2.main([name, name]) == eval_e2.main(["unknown"]) == 2

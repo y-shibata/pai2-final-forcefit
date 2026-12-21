@@ -1,6 +1,6 @@
 # pai2-final-forcefit
 
-Physical AI 応用編2 最終課題。UR3e ＋ Robotiq 2F-85 で爪つきコネクタをはめ込む作業を Isaac Lab（v2.3.2）で作り、
+Physical AI 応用編2 最終課題。UR3e ＋ Robotiq 2F-85 で爪つきコネクタをはめ込む作業を Isaac Lab 3.1.0（Isaac Sim 6.3）で再現し、
 「カメラから受け側が見えなくなるとき、力覚を入力にした学習ははめ込みを仕上げられるか」を調べる。
 
 - `scripts/` : 評価（`snap_rollout_batch.py`）・お手本役・推論サーバー（`policy_server.py`）・部品づくり・データ変換・学習と集計
@@ -8,6 +8,29 @@ Physical AI 応用編2 最終課題。UR3e ＋ Robotiq 2F-85 で爪つきコネ�
 
 最初のコミットは、2026 年 11 月に作った試作をそのまま取り込んだもの。学習済みの重み・データ・第三者のコードは含めない。
 結果はシミュレーターの中だけのもので、実機では確かめていない。
+
+これまでの評価（E0〜E2）は Isaac Lab 2.3.2 で行った。Isaac Lab 3.1.0 で改めて評価し、結果を取り直す。
+2.3.2 向けのコードは Git の履歴に残っている（タグ名は `isaaclab-2.3.2` を予定）。
+
+## シミュレーターの起動
+
+E2 の評価とお手本集め（`scripts/adm_run.sh`）では、`$ISAACLAB_DIR` を作業ディレクトリにして `$ISAAC_ENV/bin/python` を直接起動する。
+どちらの起動スクリプトも、利用データの送信を止めるため、シミュレーターに `NVIDIA_OMNIVERSE_PRODUCT_TELEMETRY_DISABLED=1` を渡す。親の環境に別の値があっても 1 にする。
+物理エンジンは `snap_rollout_batch.py` と `snap_adm.py` の `--physics` で指定する。`ovphysx` が既定で、`isaacsim_physx` も選べる。
+どちらも指定値を `meta.json` の `physics` に記録する。
+四元数は引数と記録では従来どおり `wxyz` の順で扱う。Isaac Lab に渡すときに `xyzw` に変換し、受け取るときに `wxyz` に戻す。
+
+### お手本集め
+
+`scripts/adm_run.sh <名前>` は、このリポジトリの `scripts/` から `snap_adm.py`（`SCRIPT` で変更可）を起動する。
+`$HOME/isaac_ws/ur3e_force_vla/logs/adm_<名前>.pid` には Python の PID だけを 1 列で記録する。
+
+| `adm_run.sh` の終了値 | 意味 |
+| --- | --- |
+| 0 | ログに `[R] DONE` で始まる行があり、Python が正常終了した。完了行の後に 60 秒待っても終了せず、スクリプトが停止した場合や、既存の `meta.json` を確認して収集を飛ばした場合も含む |
+| 1 | Python の異常終了、完了行の欠落、作業ディレクトリへの移動やログの初期化の失敗 |
+| 2 | 同意の環境変数が未設定、または Isaac Lab 用の Python を実行できない |
+| 3 | 制限時間（`ADM_LIMIT_S`、既定 900 秒）を超えて停止した |
 
 ## カメラの設定と受け側の見え方
 
@@ -43,14 +66,19 @@ Physical AI 応用編2 最終課題。UR3e ＋ Robotiq 2F-85 で爪つきコネ�
 
 ### 評価環境と重みの置き場
 
-次の環境変数で実行環境の場所を指定する。相対パスはリポジトリ直下を基準に絶対パスへ変換する。省略した場合は表の既定値を使う。
+E2 の評価では、相対パスはリポジトリ直下を基準に絶対パスへ変換する。
+評価とお手本集めの前に、利用者が NVIDIA の使用許諾とプライバシーに関する条件を確認し、同意する場合に限り表の末尾の 3 変数を自分で設定する。
+スクリプトはその値を子プロセスに引き継ぐ。1 つでも未設定なら起動しない。
 
 | 環境変数 | 用途 | 既定値 |
 | --- | --- | --- |
 | `PROTO` | ロボットの USD、試作時の重みと学習データを置いたディレクトリ | `$HOME/isaac_ws/ur3e_force_vla` |
-| `ISAACLAB_DIR` | `isaaclab.sh` のあるディレクトリ | `$HOME/isaac_ws/IsaacLab` |
-| `ISAAC_ENV` | Isaac Lab 用の仮想環境 | `$HOME/isaac_ws/env_isaaclab` |
+| `ISAACLAB_DIR` | Isaac Lab 3.1.0 のディレクトリ | `$HOME/isaac_ws/IsaacLab3` |
+| `ISAAC_ENV` | Isaac Lab 用の仮想環境 | `$ISAACLAB_DIR/.venv` |
 | `LEROBOT_PY` | 推論サーバーを起動する Python | `$PROTO/.venv-lerobot/bin/python` |
+| `OMNI_KIT_ACCEPT_EULA` | 利用者が同意時に `YES` を設定 | なし |
+| `ACCEPT_EULA` | 利用者が同意時に `Y` を設定 | なし |
+| `PRIVACY_CONSENT` | 利用者が同意時に `Y` を設定 | なし |
 
 ロボットのモデルは `$PROTO/assets/ur3e_2f85.usda` から読む。`PROTO` を変えても、受け側と差し込み側のモデルは `snap_rollout_batch.py` の既定の場所から読む。
 受け側は `$HOME/isaac_ws/ur3e_force_vla/assets/snap_socket/snap_socket.usd`、差し込み側は `$HOME/isaac_ws/ur3e_force_vla/assets/snap_plug.usda` に置く。
@@ -69,6 +97,9 @@ Physical AI 応用編2 最終課題。UR3e ＋ Robotiq 2F-85 で爪つきコネ�
 
 ### 実行と再開
 
+**Isaac Lab 3.1.0 で評価し直す前に、2.3.2 の結果を条件のディレクトリごと `out/e2/` の外へ移す。**
+同じ出力先に有効な `done.json` と結果が残っていると、2.3.2 で完了した条件も飛ばされる。
+
 ```bash
 python3 scripts/e2_conditions.py list
 scripts/eval_queue_e2.sh
@@ -76,6 +107,7 @@ python3 scripts/agg_e2.py out/e2 --out out/e2/summary.csv --pair_out out/e2/pair
 ```
 
 キューは `top`、`topwrist`、`base`、`cut` の順に全 32 条件を各 50 回評価する。
+同意の 3 変数が 1 つでも未設定のまま全条件のキューを実行すると、どの評価も始まらない。新たに実行する各条件は終了値 2 を返し、キューは次の条件へ進んで最後まで回る。
 `scripts/eval_queue_e2.sh top topwrist` のようにグループを絞ることもできる。
 `cut` は SmolVLA の評価時だけ、固定カメラと手首カメラの画像を別々の条件で黒くする。
 
@@ -118,7 +150,7 @@ python3 scripts/agg_e2.py out/e2 --out out/e2/summary.csv --pair_out out/e2/pair
 | `eval_e2.sh` の終了値 | 意味 |
 | --- | --- |
 | 0 | 評価が完了した、または完了済みの条件を飛ばした |
-| 2 | 引数の数や条件名が不正、または起動時に SIGCHLD が無視されている |
+| 2 | 引数の数や条件名が不正、起動時に SIGCHLD が無視されている、Isaac Lab 用の Python を実行できない、または同意の環境変数が未設定 |
 | 3 | 未完了の出力先がある、再開時の確認に失敗した、出力先の作成や読み書きに失敗した、または完了記録を置けなかった |
 | 4 | 重みのディレクトリがない |
 | 5 | 重みのパスから学習ステップを特定できない、または方策、学習データ名、画像の統計やカメラの指定を照合できない |

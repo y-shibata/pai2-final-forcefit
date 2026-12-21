@@ -31,12 +31,9 @@ def build_server_command(row, ckpt, lerobot_py):
     return [*command, *row.server_args.split()]
 
 
-def build_rollout_command(row, out, proto, isaaclab_dir, isaac_env, record):
-    # exec で起動用の bash を isaaclab.sh に置き換える。評価の Python はその子になる。
+def build_rollout_command(row, out, proto, isaac_env, record):
     command = [
-        "/bin/bash", "-c",
-        'cd "$1" && source "$2/bin/activate" && PYTHONUNBUFFERED=1 exec ./isaaclab.sh -p "${@:3}"',
-        "eval_e2", str(isaaclab_dir), str(isaac_env), str(ROOT / "scripts/snap_rollout_batch.py"),
+        str(isaac_env / "bin/python"), str(ROOT / "scripts/snap_rollout_batch.py"),
         "--usd", str(proto / "assets/ur3e_2f85.usda"), "--out", str(out), "--controller", "remote",
         "--port", str(row.port), "--episodes", str(row.episodes), "--num_envs", "25", "--seed", str(row.seed),
         "--force_noise", "0.5", "--sock_dz_mm", "6", "--max_offset_mm", "1", "--shots", "2",
@@ -45,6 +42,21 @@ def build_rollout_command(row, out, proto, isaaclab_dir, isaac_env, record):
     if record:
         command.append("--record")
     return command
+
+
+def check_rollout_environment(python):
+    """Python の実行可否と同意変数の有無を確認し、値は変更も表示もしない。"""
+    errors = []
+    if not os.access(python, os.X_OK) or not Path(python).is_file():
+        errors.append("ISAAC_ENV/bin/python が見つからないか実行できません")
+    consent = ("OMNI_KIT_ACCEPT_EULA", "ACCEPT_EULA", "PRIVACY_CONSENT")
+    missing = [name for name in consent if not os.environ.get(name)]
+    if missing:
+        errors.append(f"環境変数 {', '.join(missing)} が未設定です")
+    if errors:
+        print("。".join(errors), file=sys.stderr)
+        return False
+    return True
 
 
 def check_weights(row, ckpt, data):
@@ -292,7 +304,7 @@ class Monitor:
             try:
                 sent = signal_group(child, signal.SIGTERM)
             except OSError:
-                # TERM だけが拒否された場合も、起動用シェルの子まで止める。
+                # TERM だけが拒否された場合も、グループに残る子まで止める。
                 self.group_failed = True
                 self.finish_group(child, term_denied=True)
                 continue
@@ -339,14 +351,17 @@ class Monitor:
         except OSError:
             return None
 
-    def start(self, command, log):
+    def start(self, command, log, *, cwd=None, simulator=False):
         """ログを排他的に作成する。ログの作成失敗とコマンドの起動失敗を区別する。"""
         with log.open("xb") as stream:
             if self.signum:
                 return None
             env = dict(os.environ, PYTHONUNBUFFERED="1", HF_HUB_OFFLINE=os.environ.get("HF_HUB_OFFLINE") or "1")
+            # シミュレーターだけ利用データの送信を止める。同意の設定は親から引き継ぐ。
+            if simulator:
+                env["NVIDIA_OMNIVERSE_PRODUCT_TELEMETRY_DISABLED"] = "1"
             try:
-                return subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT, env=env,
+                return subprocess.Popen(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, env=env,
                                         start_new_session=True)
             except OSError:
                 return None
@@ -370,7 +385,7 @@ class Monitor:
             time.sleep(min(self.interval, remaining))
         return 128 + self.signum
 
-    def evaluate(self, row, out, server_cmd, rollout_cmd):
+    def evaluate(self, row, out, server_cmd, rollout_cmd, rollout_cwd):
         server_log = out / "server.log"
         rollout_log = out / "rollout.log"
         server = rollout = None
@@ -383,7 +398,8 @@ class Monitor:
                 return status
             if self.status(server) is not None:
                 return 6
-            rollout = self.start(rollout_cmd, rollout_log)
+            # Isaac Lab のディレクトリで動かすのはシミュレーターだけ。
+            rollout = self.start(rollout_cmd, rollout_log, cwd=rollout_cwd, simulator=True)
             if rollout is None:
                 return 8
 
@@ -427,7 +443,7 @@ class Monitor:
         return 0
 
 
-def run_condition(row, make_server_command, rollout_cmd, *, out, ckpt, data, record=False,
+def run_condition(row, make_server_command, rollout_cmd, *, out, ckpt, data, rollout_cwd, record=False,
                   poll_interval=0.1, ready_timeout=120, stop_timeout=20, finish_timeout=120):
     """コマンド・出力先・重み・待ち時間を指定して 1 条件を実行する。"""
     if signal.getsignal(signal.SIGCHLD) is signal.SIG_IGN:
@@ -444,6 +460,9 @@ def run_condition(row, make_server_command, rollout_cmd, *, out, ckpt, data, rec
     if out.exists() or out.is_symlink():
         print(f"{row.name} の出力先が既にあり、未完了のため上書きしません", file=sys.stderr)
         return 3
+    # 完了済みの条件を飛ばした後、出力先や子プロセスを作る前に確認する。
+    if not check_rollout_environment(rollout_cmd[0]):
+        return 2
     try:
         # last の指す先が途中で変わっても、照合・記録・推論は同じ重みを使う。
         ckpt = ckpt.resolve()
@@ -477,7 +496,7 @@ def run_condition(row, make_server_command, rollout_cmd, *, out, ckpt, data, rec
         condition.update(weights, record=record, git_head=head.decode() if head else "",
                          git_dirty=bool(changes) if changes is not None else None)
         write_json(out / "condition.json", condition)
-        status = monitor.evaluate(row, out, server_cmd, rollout_cmd)
+        status = monitor.evaluate(row, out, server_cmd, rollout_cmd, rollout_cwd)
         if status == 0 and not monitor.group_failed and not monitor.signum:
             try:
                 if write_done(out, row, monitor):
@@ -522,17 +541,17 @@ def main(argv=None):
     # Isaac Lab のディレクトリへ移動しても同じ場所を指すようにする。
     # 仮想環境の Python がリンクの場合も、そのパスのまま起動する。
     proto = ROOT / (os.environ.get("PROTO") or workspace / "ur3e_force_vla")
-    isaaclab_dir = ROOT / (os.environ.get("ISAACLAB_DIR") or workspace / "IsaacLab")
-    isaac_env = ROOT / (os.environ.get("ISAAC_ENV") or workspace / "env_isaaclab")
+    isaaclab_dir = ROOT / (os.environ.get("ISAACLAB_DIR") or workspace / "IsaacLab3")
+    isaac_env = ROOT / (os.environ.get("ISAAC_ENV") or isaaclab_dir / ".venv")
     lerobot_py = ROOT / (os.environ.get("LEROBOT_PY") or proto / ".venv-lerobot/bin/python")
     record = os.environ.get("RECORD") == "1"
     # 展開したパスはコマンドだけに渡し、条件表の @PROTO@ は記録に残す。
     ckpt = ROOT / row.ckpt.replace("@PROTO@", str(proto))
     data = ROOT / row.data.replace("@PROTO@", str(proto))
     out = ROOT / "out/e2" / row.name
-    rollout = build_rollout_command(row, out, proto, isaaclab_dir, isaac_env, record)
+    rollout = build_rollout_command(row, out, proto, isaac_env, record)
     return run_condition(row, lambda path: build_server_command(row, path, lerobot_py), rollout,
-                         out=out, ckpt=ckpt, data=data, record=record)
+                         out=out, ckpt=ckpt, data=data, rollout_cwd=isaaclab_dir, record=record)
 
 
 if __name__ == "__main__":
