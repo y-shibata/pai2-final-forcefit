@@ -21,6 +21,12 @@ def test_group_selection(monkeypatch):
     monkeypatch.setattr(eval_queue_e2, "run_queue", lambda rows, command: (rows, command))
     rows, command = eval_queue_e2.main([])
     assert rows == [row for group in table.values() for row in group]
+    assert len(rows) == 40
+    assert [row.name for row in rows[::8]] == [
+        "e2_top_act_force_s301", "e2_topwrist_act_force_s301", "e2_base_act_force_s301",
+        "e2_cut_front_smolvla_force_s301", "e2_hoodwrist_act_force_s301",
+    ]
+    assert eval_queue_e2.main(["hood"])[0] == rows[32:]
     assert command == [sys.executable, "-B", "scripts/eval_e2.py"]
     assert eval_queue_e2.main(["cut", "top", "cut"])[0] == table["cut"] + table["top"]
     assert eval_queue_e2.main(["top", "other"]) == 2

@@ -84,8 +84,8 @@ E2 の評価では、相対パスはリポジトリ直下を基準に絶対パ�
 | `ACCEPT_EULA` | 利用者が同意時に `Y` を設定 | なし |
 | `PRIVACY_CONSENT` | 利用者が同意時に `Y` を設定 | なし |
 
-ロボットのモデルは `$PROTO/assets/ur3e_2f85.usda` から読む。`PROTO` を変えても、受け側と差し込み側のモデルは `snap_rollout_batch.py` の既定の場所から読む。
-受け側は `$HOME/isaac_ws/ur3e_force_vla/assets/snap_socket/snap_socket.usd`、差し込み側は `$HOME/isaac_ws/ur3e_force_vla/assets/snap_plug.usda` に置く。
+ロボットのモデルは `$PROTO/assets/ur3e_2f85.usda` から読む。`PROTO` を変えても、受け側と差し込み側の部品の場所は変わらない。
+受け側は `$HOME/isaac_ws/ur3e_force_vla/assets/snap_socket/snap_socket.usd`、差し込み側は `hood` を除き `$HOME/isaac_ws/ur3e_force_vla/assets/snap_plug.usda` に置く。
 
 固定カメラや手首カメラから受け側を隠すには、差し込み側に正方形の胴を付ける。Isaac Lab の環境でリポジトリ直下から次のように実行する。
 
@@ -99,7 +99,13 @@ python scripts/build_snap_parts.py --out assets/hood --hood_w 0.04 --hood_z0 0.0
 
 `top` と `topwrist` は、このリポジトリの `train_runpod/` と `data/` を使う。
 `base` と `cut` は `$PROTO/train_runpod/` にある同じ重みと、`$PROTO/data/ur3e_snap1_force` または `$PROTO/data/ur3e_snap1_noforce` の学習データを使う。
-各条件のパスは次の `list` で確認できる。一覧の `@PROTO@` は実行時に `PROTO` の値に置き換わる。
+各条件の重みと学習データのパスは次の `list` で確認できる。一覧の `@PROTO@` は実行時に `PROTO` の値に置き換わる。
+
+`hood`（配置名 `hoodwrist`）は胴つきの部品を差し込み側に使う。`topwrist` と同じ位置で上と手首の両方のカメラを使い、学習時も評価時も画像を黒くしない。リポジトリ直下に次のファイルとディレクトリを用意する。
+
+- 部品は `assets/hood/snap_plug_hood.usda`
+- 学習データは `data/hood_topwrist_force` と `data/hood_topwrist_noforce`
+- 重みは `train_runpod/<方策>_<force|noforce>_hood_topwrist/checkpoints/020000/pretrained_model`（方策は `act` または `smolvla`）
 
 キューは条件ごとに、出力先を作る前に次の照合を行う。後の条件で照合に失敗しても、それより前の条件の評価は実行され、結果は残る。
 
@@ -107,7 +113,7 @@ python scripts/build_snap_parts.py --out assets/hood --hood_w 0.04 --hood_z0 0.0
 - リンクを解いた後の `pretrained_model` の親ディレクトリ名は、`020000` のように半角数字だけで構成されている必要がある。先頭の 0 を含めてそのまま `ckpt_step` に記録する。`last` が実ディレクトリで学習ステップを特定できない場合は、サーバーを起動せずに終了値 5 で止まる。
 - 重みの `train_config.json` にある `dataset.root` の末尾が学習データ名と一致し、`config.json` の `type` が条件の方策（`act` または `smolvla`）と一致することを確かめる。
 - 学習データの `meta/stats.json` で `observation.images.front` と `observation.images.wrist` の `max` を調べる。全要素が 0 のカメラが、学習時に黒くする指定（`train_blank`）と一致することを確かめる。
-- `blank_cams.json` の指定も `train_blank` と照合する。`top` と `topwrist` では必須で、`base` と `cut` ではファイルがある場合だけ照合する。
+- `blank_cams.json` の指定も `train_blank` と照合する。`top`、`topwrist`、`hood` では必須で、`base` と `cut` ではファイルがある場合だけ照合する。
 
 ### 実行と再開
 
@@ -120,12 +126,13 @@ scripts/eval_queue_e2.sh
 python3 scripts/agg_e2.py out/e2 --out out/e2/summary.csv --pair_out out/e2/pairs.csv
 ```
 
-キューは `top`、`topwrist`、`base`、`cut` の順に全 32 条件を各 50 回評価する。
-同意の 3 変数が 1 つでも未設定のまま全条件のキューを実行すると、どの評価も始まらない。新たに実行する各条件は終了値 2 を返し、キューは次の条件へ進んで最後まで回る。
-`scripts/eval_queue_e2.sh top topwrist` のようにグループを絞ることもできる。
+グループを省略すると、キューは `top`、`topwrist`、`base`、`cut`、`hood` の順に全 40 条件を各 50 回評価する。
+従来の 32 条件だけを評価するには `scripts/eval_queue_e2.sh top topwrist base cut`、胴つきの 8 条件だけなら `scripts/eval_queue_e2.sh hood` を実行する。
+同意の 3 変数が 1 つでも未設定なら、どの評価も始まらない。キューは次の条件へ進む。
 `cut` は SmolVLA の評価時だけ、固定カメラと手首カメラの画像を別々の条件で黒くする。
 
 `out/e2/<条件名>/` の `condition.json` に、重みのステップ番号（`ckpt_step`）、学習データ名（`ckpt_dataset_name`）、方策の種類（`ckpt_policy_type`）、学習時と評価時に黒くしたカメラを記録する。環境変数から展開した絶対パスは記録しない。
+`hood` だけは、差し込み側の部品の相対パスを `plug_usd` に記録する。完了時、再開時、集計時に、`hood` ではこの値が条件表と一致し、ほかの条件では項目自体がないことを確認する。
 `train_blank_verified` は学習時のカメラの照合に合格したことを表し、全条件で `true` になる。
 `train_blank_source` は照合に使ったファイルを表し、統計だけなら `stats.json`、変換時の指定も確認した場合は `blank_cams.json+stats.json` になる。
 同じ場所に `server.log`、`rollout.log` と、各回の `ep_XXXX/info.json`、`data.npz` が残る。
@@ -166,7 +173,7 @@ python3 scripts/agg_e2.py out/e2 --out out/e2/summary.csv --pair_out out/e2/pair
 | 0 | 評価が完了した、または完了済みの条件を飛ばした |
 | 2 | 引数の数や条件名が不正、起動時に SIGCHLD が無視されている、Isaac Lab 用の Python を実行できない、または同意の環境変数が未設定 |
 | 3 | 未完了の出力先がある、再開時の確認に失敗した、出力先の作成や読み書きに失敗した、または完了記録を置けなかった |
-| 4 | 重みのディレクトリがない |
+| 4 | 重みのディレクトリがない、または `hood` の差し込み側の部品ファイルがない |
 | 5 | 重みのパスから学習ステップを特定できない、または方策、学習データ名、画像の統計やカメラの指定を照合できない |
 | 6 | 推論サーバーの起動に失敗した、120 秒以内に行頭の `[S] READY` が出なかった、または評価開始前に終了した（準備完了直後を含む） |
 | 7 | カメラ指定または重みの読み込みの行がない、複数ある、またはカメラや `state_dim` が条件と一致しない |

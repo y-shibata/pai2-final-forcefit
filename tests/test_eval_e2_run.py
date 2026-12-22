@@ -24,6 +24,7 @@ from scripts.e2_conditions import find_condition
 BASE = "e2_base_act_force_s301"
 NOFORCE = "e2_base_act_noforce_s301"
 TOP = "e2_top_act_force_s301"
+HOOD = "e2_hoodwrist_act_force_s301"
 # 実行機の設定を使わず、固定値への書き換えも検出できるようにする。
 CONSENT = {"OMNI_KIT_ACCEPT_EULA": "test-kit", "ACCEPT_EULA": "test-eula", "PRIVACY_CONSENT": "test-privacy"}
 
@@ -241,20 +242,41 @@ assert all(os.environ.get(name) == value for name, value in {CONSENT!r}.items())
     assert os.environ.get(telemetry) == parent_telemetry
 
 
-@pytest.mark.parametrize("name, changes, dirty", [(BASE, None, None), (TOP, b"", False), (TOP, b" M file", True)])
+@pytest.mark.parametrize("directory", [False, True])
+def test_missing_hood_plug_never_starts_children(root, capsys, directory):
+    # 重みとデータがそろっていても、部品がない場合や同名のディレクトリでは起動しない。
+    case = prepare(root, HOOD)
+    if directory:
+        (root / "assets/hood/snap_plug_hood.usda").mkdir(parents=True)
+    assert run(case) == (4, [])
+    assert not (root / "out").exists()
+    error = capsys.readouterr().err
+    assert "部品" in error and "assets/hood/snap_plug_hood.usda" in error
+
+
+@pytest.mark.parametrize("name, changes, dirty", [
+    (BASE, None, None), (TOP, b"", False), (TOP, b" M file", True), (HOOD, b"", False),
+])
 def test_completed_metadata_and_logs(root, name, changes, dirty, monkeypatch):
     case = prepare(root, name)
     row, out, ckpt = case
+    if name == HOOD:
+        (root / "assets/hood").mkdir(parents=True)
+        (root / "assets/hood/snap_plug_hood.usda").touch()
     monkeypatch.setattr(eval_e2.Monitor, "git_output", lambda self, cmd, *args: b"abc" if cmd == "log" else changes)
     status, children = run(case, server(row.eval_blank or ("none",)), record=True)
     assert status == 0 and len(children) == 2
     saved = (out / "condition.json").read_text()
     assert str(root) not in saved and str(ckpt) not in saved
     condition = json.loads(saved)
+    if name == HOOD:
+        assert condition["plug_usd"] == "assets/hood/snap_plug_hood.usda"
+    else:
+        assert "plug_usd" not in condition
     assert condition["name"] == name and condition["ckpt"] == row.ckpt and condition["record"] is True
     assert condition["episodes"] == 2 and condition["git_head"] == "abc" and condition["git_dirty"] is dirty
     assert condition["train_blank_verified"] is True
-    assert condition["train_blank_source"] == ("blank_cams.json+stats.json" if name == TOP else "stats.json")
+    assert condition["train_blank_source"] == ("stats.json" if name == BASE else "blank_cams.json+stats.json")
     assert condition["ckpt_policy_type"] == row.policy
     assert condition["ckpt_dataset_name"] == row.dataset_name and condition["ckpt_step"] == "020000"
     assert "READY" in (out / "server.log").read_text()

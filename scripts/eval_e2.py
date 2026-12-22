@@ -39,6 +39,9 @@ def build_rollout_command(row, out, proto, isaac_env, record):
         "--force_noise", "0.5", "--sock_dz_mm", "6", "--max_offset_mm", "1", "--shots", "2",
         *row.rollout_cam_args.split(),
     ]
+    if row.plug_usd:
+        # シミュレーターの作業ディレクトリは Isaac Lab なので、絶対パスを渡す。
+        command.extend(["--plug_usd", str(ROOT / row.plug_usd)])
     if record:
         command.append("--record")
     return command
@@ -461,6 +464,9 @@ def run_condition(row, make_server_command, rollout_cmd, *, out, ckpt, data, rol
         print(f"{row.name} の出力先が既にあり、未完了のため上書きしません", file=sys.stderr)
         return 3
     # 完了済みの条件を飛ばした後、出力先や子プロセスを作る前に確認する。
+    if row.plug_usd and not (ROOT / row.plug_usd).is_file():
+        print(f"{row.name} の差し込み側の部品がありません（{row.plug_usd}）", file=sys.stderr)
+        return 4
     if not check_rollout_environment(rollout_cmd[0]):
         return 2
     try:
@@ -493,6 +499,9 @@ def run_condition(row, make_server_command, rollout_cmd, *, out, ckpt, data, rol
         if monitor.signum:
             return 128 + monitor.signum
         condition = row._asdict()
+        if not row.plug_usd:
+            # 既定の部品を使う条件では、従来の記録形式を保つ。
+            del condition["plug_usd"]
         condition.update(weights, record=record, git_head=head.decode() if head else "",
                          git_dirty=bool(changes) if changes is not None else None)
         write_json(out / "condition.json", condition)

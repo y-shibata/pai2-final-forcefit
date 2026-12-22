@@ -47,6 +47,7 @@ def test_adm_run_syntax_and_launch():
     ("e2_top_act_force_s301", ["--blank_cams", "wrist", "--ensemble", "0.01"]),
     ("e2_base_smolvla_noforce_s302", ["--n_action_steps", "10"]),
     ("e2_cut_front_smolvla_force_s301", ["--blank_cams", "front", "--n_action_steps", "10"]),
+    ("e2_hoodwrist_smolvla_noforce_s302", ["--n_action_steps", "10"]),
 ])
 def test_server_command(name, options):
     row = find_condition(name)
@@ -55,16 +56,27 @@ def test_server_command(name, options):
     ]
 
 
-@pytest.mark.parametrize("layout, record", [("top", True), ("base", False)])
-def test_rollout_command(layout, record):
-    row = find_condition(f"e2_{layout}_act_force_s301")
+TOP_CAMERA = ["--front_eye", "0.30", "0.0", "0.92", "--front_look", "0.30", "0.0", "0.12", "--front_focal", "48"]
+HOOD_PLUG = ["--plug_usd", str(SCRIPTS.parent / "assets/hood/snap_plug_hood.usda")]
+
+
+@pytest.mark.parametrize("name, port, camera, plug", [
+    ("e2_top_act_force_s301", "5701", TOP_CAMERA, []),
+    ("e2_topwrist_act_force_s301", "5709", TOP_CAMERA, []),
+    ("e2_base_act_force_s301", "5717", [], []),
+    ("e2_cut_wrist_smolvla_force_s301", "5726", [], []),
+    ("e2_hoodwrist_act_force_s301", "5733", TOP_CAMERA, HOOD_PLUG),
+])
+@pytest.mark.parametrize("record", [False, True])
+def test_rollout_command(name, port, camera, plug, record):
+    row = find_condition(name)
     command = eval_e2.build_rollout_command(row, "my output", Path("my proto"), Path("my env"), record)
     assert command == [
         "my env/bin/python", str(SCRIPTS / "snap_rollout_batch.py"),
         "--usd", "my proto/assets/ur3e_2f85.usda", "--out", "my output", "--controller", "remote",
-        "--port", str(row.port), "--episodes", "50", "--num_envs", "25", "--seed", "301",
+        "--port", port, "--episodes", "50", "--num_envs", "25", "--seed", "301",
         "--force_noise", "0.5", "--sock_dz_mm", "6", "--max_offset_mm", "1", "--shots", "2",
-        *row.rollout_cam_args.split(),
+        *camera, *plug,
     ] + (["--record"] if record else [])
 
 

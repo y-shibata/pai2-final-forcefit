@@ -15,6 +15,7 @@ class Layout(NamedTuple):
     train_blank: tuple
     eval_blank: tuple
     eval_only: bool = False
+    plug_usd: str = ""
 
 
 # cut では同じ重みを使い、評価時だけ片方のカメラを黒くする。
@@ -26,6 +27,7 @@ GROUPS = {
         Layout("cut_front", "base", (), ("front",), eval_only=True),
         Layout("cut_wrist", "base", (), ("wrist",), eval_only=True),
     ),
+    "hood": (Layout("hoodwrist", "top", (), (), plug_usd="assets/hood/snap_plug_hood.usda"),),
 }
 SERVER_ARGS = {"act": "--ensemble 0.01", "smolvla": "--n_action_steps 10"}
 CAM_ARGS = {
@@ -48,12 +50,13 @@ class Condition(NamedTuple):
     rollout_cam_args: str
     dataset_name: str
     policy: str
+    plug_usd: str = ""
 
     def tsv(self):
         """シェルで列がずれないよう、空のカメラ一覧は - で表す。"""
         fields = self._asdict()
-        # 重みの照合に使う 2 項目は Python 側だけで扱い、一覧は従来の 11 列を保つ。
-        del fields["dataset_name"], fields["policy"]
+        # 重みの照合と部品の指定は Python 側で扱い、一覧は従来の 11 列を保つ。
+        del fields["dataset_name"], fields["policy"], fields["plug_usd"]
         for key in ("eval_blank", "train_blank"):
             fields[key] = ",".join(camera_names(fields[key])) or "-"
         return "\t".join(map(str, fields.values()))
@@ -92,9 +95,11 @@ def conditions():
             check_blank(layout.train_blank, layout.eval_blank, layout.eval_only)
             model = f"{policy}_{force}"
             if layout.cam == "top":
-                dataset_name = f"e2_{layout.label}_{force}"
+                # 胴つきの配置名は hoodwrist だが、学習データと重みには hood_topwrist を使う。
+                training = "hood_topwrist" if group == "hood" else f"e2_{layout.label}"
+                dataset_name = f"{training}_{force}"
                 data = f"data/{dataset_name}"
-                ckpt = f"train_runpod/{model}_e2_{layout.label}/checkpoints/020000/pretrained_model"
+                ckpt = f"train_runpod/{model}_{training}/checkpoints/020000/pretrained_model"
             else:
                 dataset_name = f"ur3e_snap1_{force}"
                 data = f"@PROTO@/data/{dataset_name}"
@@ -102,7 +107,7 @@ def conditions():
             groups[group].append(Condition(
                 f"e2_{layout.label}_{model}_s{seed}", ckpt, port, 50, seed, layout.cam,
                 layout.eval_blank, layout.train_blank, data, SERVER_ARGS[policy], CAM_ARGS[layout.cam],
-                dataset_name, policy,
+                dataset_name, policy, layout.plug_usd,
             ))
             port += 1
     return groups
@@ -198,6 +203,12 @@ def read_results(run, *, row=None, require_done=True):
     condition = read_result_json(run / "condition.json")
     if not isinstance(condition, dict) or condition.get("name") != run.name:
         raise ValueError("condition.json の name が出力先と一致しません")
+    if expected.plug_usd:
+        if condition.get("plug_usd") != expected.plug_usd:
+            raise ValueError("condition.json の plug_usd が条件表と一致しません")
+    elif "plug_usd" in condition:
+        # 既定の部品を使った記録には、空文字や null でもこの項目は存在しない。
+        raise ValueError("既定の部品を使う条件の condition.json に plug_usd があります")
     count = condition.get("episodes")
     if type(count) is not int or count < 1:
         raise ValueError("condition.json の episodes が正の整数ではありません")

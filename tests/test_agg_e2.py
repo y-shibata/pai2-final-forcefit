@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from scripts import agg_e2
-from scripts.e2_conditions import find_condition
+from scripts.e2_conditions import find_condition, read_results
 
 
 def write_run(root, group, policy, force, seed, count, successes, latched_only=(), *,
@@ -20,6 +20,8 @@ def write_run(root, group, policy, force, seed, count, successes, latched_only=(
     condition = {"name": name, "seed": seed if saved_seed is None else saved_seed, "episodes": count,
                  "ckpt_step": "020000", "ckpt_policy_type": policy, "ckpt_dataset_name": row.dataset_name,
                  "train_blank": row.train_blank, "eval_blank": row.eval_blank, "train_blank_verified": True}
+    if group == "hoodwrist":
+        condition["plug_usd"] = "assets/hood/snap_plug_hood.usda"
     (run / "condition.json").write_text(json.dumps(condition))
     if done:
         record = {"name": name, "episodes": count, "server_state_dim": 10 if force == "force" else 4}
@@ -30,6 +32,54 @@ def write_run(root, group, policy, force, seed, count, successes, latched_only=(
         info = {"ep": number, "success": number in successes, "latched": number in successes or number in latched_only}
         (directory / "info.json").write_text(json.dumps(info))
     return run.name
+
+
+@pytest.mark.parametrize("group, replacement", [
+    ("hoodwrist", {}),
+    ("hoodwrist", {"plug_usd": ""}),
+    ("hoodwrist", {"plug_usd": "assets/snap_plug.usda"}),
+    ("hoodwrist", {"plug_usd": "/repo/assets/hood/snap_plug_hood.usda"}),
+    ("topwrist", {"plug_usd": "assets/hood/snap_plug_hood.usda"}),
+    ("topwrist", {"plug_usd": ""}),
+    ("topwrist", {"plug_usd": None}),
+])
+def test_read_results_checks_plug_usd(group, replacement):
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / write_run(root, group, "act", "force", 301, 1, [0])
+        # 正しい記録を読めることを確認してから、部品の項目だけを変える。
+        condition, episodes = read_results(run)
+        assert episodes == {0: (True, True)}
+        condition.pop("plug_usd", None)
+        condition.update(replacement)
+        (run / "condition.json").write_text(json.dumps(condition))
+        with pytest.raises(ValueError, match="plug_usd"):
+            read_results(run)
+
+
+def test_hood_summary_and_pairs_are_separate_from_topwrist(capsys):
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        out, pairs = root / "summary.csv", root / "pairs.csv"
+        # カメラ、方策、種、回番号が同じでも、部品の違う結果を混ぜない。
+        write_run(root, "hoodwrist", "act", "force", 301, 2, [0, 1])
+        write_run(root, "hoodwrist", "act", "noforce", 301, 2, [])
+        write_run(root, "hoodwrist", "act", "force", 302, 2, [1])
+        write_run(root, "hoodwrist", "act", "noforce", 302, 2, [1])
+        write_run(root, "topwrist", "act", "force", 301, 2, [])
+        write_run(root, "topwrist", "act", "noforce", 301, 2, [0, 1])
+        assert agg_e2.main([tmp, "--out", str(out), "--pair_out", str(pairs)]) == 0
+        assert capsys.readouterr().err == ""
+        assert out.read_text().splitlines()[1:] == [
+            "hoodwrist,act,force,4,3,0.75,3,301+302",
+            "hoodwrist,act,noforce,4,1,0.25,1,301+302",
+            "topwrist,act,force,2,0,0.0,0,301",
+            "topwrist,act,noforce,2,2,1.0,2,301",
+        ]
+        assert pairs.read_text().splitlines()[1:] == [
+            "hoodwrist,act,4,2,0,0.5",
+            "topwrist,act,2,0,2,0.5",
+        ]
 
 
 def test_summary_and_paired_episodes(capsys):

@@ -28,51 +28,108 @@ def list_rows(*groups):
 
 def test_groups_order_and_unique_ports():
     all_rows = list_rows()
-    assert len(all_rows) == len({row[0] for row in all_rows}) == 32
-    assert [int(row[2]) for row in all_rows] == list(range(5701, 5733))
-    for index, group in enumerate(("top", "topwrist", "base", "cut")):
-        selected = list_rows(group)
-        assert len(selected) == 8
-        assert selected == all_rows[8 * index:8 * (index + 1)]
-    assert [row[0] for row in all_rows[24:]] == [
-        f"e2_cut_{camera}_smolvla_{force}_s{seed}"
-        for seed in (301, 302) for force in ("force", "noforce") for camera in ("front", "wrist")
-    ]
-    assert list_rows("cut", "top") == all_rows[24:] + all_rows[:8]
+    assert len(all_rows) == len({row[0] for row in all_rows}) == 40
+    assert all(len(row) == 11 for row in all_rows)
+    assert [int(row[2]) for row in all_rows] == list(range(5701, 5741))
+    assert list_rows("top") == all_rows[:8]
+    assert list_rows("topwrist") == all_rows[8:16]
+    assert list_rows("base") == all_rows[16:24]
+    assert list_rows("cut") == all_rows[24:32]
+    assert list_rows("hood") == all_rows[32:]
+    assert list_rows("cut", "top") == all_rows[24:32] + all_rows[:8]
     assert command("list", "--groups", "other").returncode == 2
 
 
-@pytest.mark.parametrize("layout, cam, train_blank, eval_blank", [
-    ("top", "top", "wrist", "wrist"),
-    ("topwrist", "top", "-", "-"),
-    ("base", "base", "-", "-"),
-    ("cut_front", "base", "-", "front"),
-    ("cut_wrist", "base", "-", "wrist"),
+# 変更前の 32 条件と追加の 8 条件を、種ごとの名前とポートまで固定する。
+# 各配置の値はカメラ、評価時と学習時に黒くするカメラ、撮影位置の引数、部品の順。
+FRONT = "--front_eye 0.30 0.0 0.92 --front_look 0.30 0.0 0.12 --front_focal 48"
+TOP = ("top", ("wrist",), ("wrist",), FRONT, "")
+TOPWRIST = ("top", (), (), FRONT, "")
+BASE = ("base", (), (), "", "")
+CUT_FRONT = ("base", ("front",), (), "", "")
+CUT_WRIST = ("base", ("wrist",), (), "", "")
+HOOD = ("top", (), (), FRONT, "assets/hood/snap_plug_hood.usda")
+ACT = ("act", "--ensemble 0.01")
+SMOLVLA = ("smolvla", "--n_action_steps 10")
+BLANK_TSV = {(): "-", ("front",): "front", ("wrist",): "wrist"}
+
+
+@pytest.mark.parametrize("layout, server, dataset, data, ckpt, s301, s302", [
+    (TOP, ACT, "e2_top_force", "data/e2_top_force",
+     "train_runpod/act_force_e2_top/checkpoints/020000/pretrained_model",
+     ("e2_top_act_force_s301", 5701), ("e2_top_act_force_s302", 5703)),
+    (TOP, ACT, "e2_top_noforce", "data/e2_top_noforce",
+     "train_runpod/act_noforce_e2_top/checkpoints/020000/pretrained_model",
+     ("e2_top_act_noforce_s301", 5702), ("e2_top_act_noforce_s302", 5704)),
+    (TOP, SMOLVLA, "e2_top_force", "data/e2_top_force",
+     "train_runpod/smolvla_force_e2_top/checkpoints/020000/pretrained_model",
+     ("e2_top_smolvla_force_s301", 5705), ("e2_top_smolvla_force_s302", 5707)),
+    (TOP, SMOLVLA, "e2_top_noforce", "data/e2_top_noforce",
+     "train_runpod/smolvla_noforce_e2_top/checkpoints/020000/pretrained_model",
+     ("e2_top_smolvla_noforce_s301", 5706), ("e2_top_smolvla_noforce_s302", 5708)),
+    (TOPWRIST, ACT, "e2_topwrist_force", "data/e2_topwrist_force",
+     "train_runpod/act_force_e2_topwrist/checkpoints/020000/pretrained_model",
+     ("e2_topwrist_act_force_s301", 5709), ("e2_topwrist_act_force_s302", 5711)),
+    (TOPWRIST, ACT, "e2_topwrist_noforce", "data/e2_topwrist_noforce",
+     "train_runpod/act_noforce_e2_topwrist/checkpoints/020000/pretrained_model",
+     ("e2_topwrist_act_noforce_s301", 5710), ("e2_topwrist_act_noforce_s302", 5712)),
+    (TOPWRIST, SMOLVLA, "e2_topwrist_force", "data/e2_topwrist_force",
+     "train_runpod/smolvla_force_e2_topwrist/checkpoints/020000/pretrained_model",
+     ("e2_topwrist_smolvla_force_s301", 5713), ("e2_topwrist_smolvla_force_s302", 5715)),
+    (TOPWRIST, SMOLVLA, "e2_topwrist_noforce", "data/e2_topwrist_noforce",
+     "train_runpod/smolvla_noforce_e2_topwrist/checkpoints/020000/pretrained_model",
+     ("e2_topwrist_smolvla_noforce_s301", 5714), ("e2_topwrist_smolvla_noforce_s302", 5716)),
+    (BASE, ACT, "ur3e_snap1_force", "@PROTO@/data/ur3e_snap1_force",
+     "@PROTO@/train_runpod/act_force_snap1/checkpoints/last/pretrained_model",
+     ("e2_base_act_force_s301", 5717), ("e2_base_act_force_s302", 5719)),
+    (BASE, ACT, "ur3e_snap1_noforce", "@PROTO@/data/ur3e_snap1_noforce",
+     "@PROTO@/train_runpod/act_noforce_snap1/checkpoints/last/pretrained_model",
+     ("e2_base_act_noforce_s301", 5718), ("e2_base_act_noforce_s302", 5720)),
+    (BASE, SMOLVLA, "ur3e_snap1_force", "@PROTO@/data/ur3e_snap1_force",
+     "@PROTO@/train_runpod/smolvla_force_snap1/checkpoints/last/pretrained_model",
+     ("e2_base_smolvla_force_s301", 5721), ("e2_base_smolvla_force_s302", 5723)),
+    (BASE, SMOLVLA, "ur3e_snap1_noforce", "@PROTO@/data/ur3e_snap1_noforce",
+     "@PROTO@/train_runpod/smolvla_noforce_snap1/checkpoints/last/pretrained_model",
+     ("e2_base_smolvla_noforce_s301", 5722), ("e2_base_smolvla_noforce_s302", 5724)),
+    (CUT_FRONT, SMOLVLA, "ur3e_snap1_force", "@PROTO@/data/ur3e_snap1_force",
+     "@PROTO@/train_runpod/smolvla_force_snap1/checkpoints/last/pretrained_model",
+     ("e2_cut_front_smolvla_force_s301", 5725), ("e2_cut_front_smolvla_force_s302", 5729)),
+    (CUT_WRIST, SMOLVLA, "ur3e_snap1_force", "@PROTO@/data/ur3e_snap1_force",
+     "@PROTO@/train_runpod/smolvla_force_snap1/checkpoints/last/pretrained_model",
+     ("e2_cut_wrist_smolvla_force_s301", 5726), ("e2_cut_wrist_smolvla_force_s302", 5730)),
+    (CUT_FRONT, SMOLVLA, "ur3e_snap1_noforce", "@PROTO@/data/ur3e_snap1_noforce",
+     "@PROTO@/train_runpod/smolvla_noforce_snap1/checkpoints/last/pretrained_model",
+     ("e2_cut_front_smolvla_noforce_s301", 5727), ("e2_cut_front_smolvla_noforce_s302", 5731)),
+    (CUT_WRIST, SMOLVLA, "ur3e_snap1_noforce", "@PROTO@/data/ur3e_snap1_noforce",
+     "@PROTO@/train_runpod/smolvla_noforce_snap1/checkpoints/last/pretrained_model",
+     ("e2_cut_wrist_smolvla_noforce_s301", 5728), ("e2_cut_wrist_smolvla_noforce_s302", 5732)),
+    (HOOD, ACT, "hood_topwrist_force", "data/hood_topwrist_force",
+     "train_runpod/act_force_hood_topwrist/checkpoints/020000/pretrained_model",
+     ("e2_hoodwrist_act_force_s301", 5733), ("e2_hoodwrist_act_force_s302", 5735)),
+    (HOOD, ACT, "hood_topwrist_noforce", "data/hood_topwrist_noforce",
+     "train_runpod/act_noforce_hood_topwrist/checkpoints/020000/pretrained_model",
+     ("e2_hoodwrist_act_noforce_s301", 5734), ("e2_hoodwrist_act_noforce_s302", 5736)),
+    (HOOD, SMOLVLA, "hood_topwrist_force", "data/hood_topwrist_force",
+     "train_runpod/smolvla_force_hood_topwrist/checkpoints/020000/pretrained_model",
+     ("e2_hoodwrist_smolvla_force_s301", 5737), ("e2_hoodwrist_smolvla_force_s302", 5739)),
+    (HOOD, SMOLVLA, "hood_topwrist_noforce", "data/hood_topwrist_noforce",
+     "train_runpod/smolvla_noforce_hood_topwrist/checkpoints/020000/pretrained_model",
+     ("e2_hoodwrist_smolvla_noforce_s301", 5738), ("e2_hoodwrist_smolvla_noforce_s302", 5740)),
 ])
-def test_condition_columns(layout, cam, train_blank, eval_blank):
-    rows = [row for row in list_rows() if row[0].startswith(f"e2_{layout}_")]
-    policies = ["smolvla"] if layout.startswith("cut_") else ["act", "smolvla"]
-    cases = [(policy, seed, force) for policy in policies for seed in (301, 302) for force in ("force", "noforce")]
-    assert len(rows) == len(cases)
-    for row, (policy, seed, force) in zip(rows, cases):
-        model = f"{policy}_{force}"
-        name = f"e2_{layout}_{model}_s{seed}"
-        if cam == "top":
-            ckpt = f"train_runpod/{model}_e2_{layout}/checkpoints/020000/pretrained_model"
-            data = f"data/e2_{layout}_{force}"
-            camera = "--front_eye 0.30 0.0 0.92 --front_look 0.30 0.0 0.12 --front_focal 48"
-        else:
-            ckpt = f"@PROTO@/train_runpod/{model}_snap1/checkpoints/last/pretrained_model"
-            data = f"@PROTO@/data/ur3e_snap1_{force}"
-            camera = ""
-        server = "--ensemble 0.01" if policy == "act" else "--n_action_steps 10"
-        assert row == [name, ckpt, row[2], "50", str(seed), cam, eval_blank, train_blank, data, server, camera]
-        # condition.json に残す値も、実行用の行と同じ指定であることを確認する。
-        saved = json.loads(json.dumps(find_condition(name)._asdict()))
-        assert saved["ckpt"] == ckpt and saved["seed"] == seed and saved["policy"] == policy
-        assert saved["dataset_name"] == (f"e2_{layout}_{force}" if cam == "top" else f"ur3e_snap1_{force}")
-        assert saved["train_blank"] == ([] if train_blank == "-" else [train_blank])
-        assert saved["eval_blank"] == ([] if eval_blank == "-" else [eval_blank])
+def test_condition_columns(layout, server, dataset, data, ckpt, s301, s302):
+    cam, evaluation, train, camera_args, plug = layout
+    policy, server_args = server
+    for seed, (name, port) in ((301, s301), (302, s302)):
+        row = find_condition(name)
+        assert row._asdict() == dict(
+            name=name, ckpt=ckpt, port=port, episodes=50, seed=seed, cam=cam,
+            eval_blank=evaluation, train_blank=train, data=data, server_args=server_args,
+            rollout_cam_args=camera_args, dataset_name=dataset, policy=policy, plug_usd=plug,
+        )
+        assert row.tsv().split("\t") == [
+            name, ckpt, str(port), "50", str(seed), cam, BLANK_TSV[evaluation], BLANK_TSV[train],
+            data, server_args, camera_args,
+        ]
 
 
 @pytest.mark.parametrize("train, evaluation, eval_only", [
