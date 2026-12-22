@@ -87,6 +87,16 @@ E2 の評価では、相対パスはリポジトリ直下を基準に絶対パ�
 ロボットのモデルは `$PROTO/assets/ur3e_2f85.usda` から読む。`PROTO` を変えても、受け側と差し込み側のモデルは `snap_rollout_batch.py` の既定の場所から読む。
 受け側は `$HOME/isaac_ws/ur3e_force_vla/assets/snap_socket/snap_socket.usd`、差し込み側は `$HOME/isaac_ws/ur3e_force_vla/assets/snap_plug.usda` に置く。
 
+固定カメラや手首カメラから受け側を隠すには、差し込み側に正方形の胴を付ける。Isaac Lab の環境でリポジトリ直下から次のように実行する。
+
+```bash
+python scripts/build_snap_parts.py --out assets/hood --hood_w 0.04 --hood_z0 0.015 --hood_t 0.006 --plug_name snap_plug_hood.usda
+```
+
+胴の一辺（`--hood_w`）、先端から胴の下面までの高さ（`--hood_z0`）、厚さ（`--hood_t`）は m で指定する。上の例では順に 40 mm、15 mm、6 mm になる。
+`--plug_name` で出力ファイル名を決め、`snap_rollout_batch.py` に `--plug_usd assets/hood/snap_plug_hood.usda` を渡す。既定では胴なしの `snap_plug.usda` を作る。
+胴を付けるときは、`--plug_name` で既定の `snap_plug.usda` 以外の名前を指定しないと、上書きを防ぐために処理が止まる。
+
 `top` と `topwrist` は、このリポジトリの `train_runpod/` と `data/` を使う。
 `base` と `cut` は `$PROTO/train_runpod/` にある同じ重みと、`$PROTO/data/ur3e_snap1_force` または `$PROTO/data/ur3e_snap1_noforce` の学習データを使う。
 各条件のパスは次の `list` で確認できる。一覧の `@PROTO@` は実行時に `PROTO` の値に置き換わる。

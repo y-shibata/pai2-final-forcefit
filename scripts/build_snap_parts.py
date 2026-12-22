@@ -13,10 +13,24 @@ import os
 
 from isaaclab.app import AppLauncher
 
+from plug_hood import hood_box
+
+BORE_D = 0.0113        # 穴の深さ
+SHAFT_R, SHAFT_L = 0.004, 0.050
+
 p = argparse.ArgumentParser()
 p.add_argument("--out", required=True)
+p.add_argument("--hood_w", type=float, default=0.0, help="正方形の胴の一辺（m）。0 なら胴を付けない")
+p.add_argument("--hood_z0", type=float, default=0.015, help="差し込み側の先端から胴の下面までの高さ（m）")
+p.add_argument("--hood_t", type=float, default=0.006, help="胴の厚さ（m）")
+p.add_argument("--plug_name", default="snap_plug.usda",
+               help="--out に保存する差し込み側のファイル名（.usda）。胴を付けるときは snap_plug.usda 以外を指定")
 AppLauncher.add_app_launcher_args(p)
 args = p.parse_args()
+try:
+    hood = hood_box(args.hood_w, args.hood_z0, args.hood_t, args.plug_name, SHAFT_R, SHAFT_L, BORE_D)
+except ValueError as error:
+    p.error(str(error))
 args.headless = True
 app = AppLauncher(args).app
 
@@ -25,7 +39,6 @@ from pxr import Gf, PhysxSchema, Usd, UsdGeom, UsdPhysics, UsdShade
 from isaaclab.sim.converters import UrdfConverter, UrdfConverterCfg
 
 BORE = 0.0113          # 穴の一辺
-BORE_D = 0.0113        # 穴の深さ
 SOCK_H = 0.020         # 受け側の高さ
 WALL = 0.008           # 壁の厚さ
 CATCH_DEPTH = 0.008    # 爪の掛かり面の深さ（上面から）
@@ -33,7 +46,6 @@ LATCH_P = 0.0015       # 爪が穴の中へ出ている量
 LATCH_H = 0.004        # 斜面の高さ
 LATCH_T = 0.005        # 爪の胴（壁の中に隠れる部分）の奥行き
 LATCH_W = 0.004        # 爪の幅
-SHAFT_R, SHAFT_L = 0.004, 0.050
 HEAD_R, HEAD_H = 0.0055, 0.003
 LEAD_R, LEAD_H = 0.0045, 0.001   # 先端の導入の斜面（先端の半径と高さ）。実物のコネクタの先端の面取りに当たる
 
@@ -109,7 +121,7 @@ for prim in stage.Traverse():
 stage.GetRootLayer().Save()
 
 # 差し込み側（硬い物体 1 つ。原点は先端の中心）
-plug_path = os.path.join(args.out, "snap_plug.usda")
+plug_path = os.path.join(args.out, args.plug_name)
 st = Usd.Stage.CreateNew(plug_path)
 UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.z)
 UsdGeom.SetStageMetersPerUnit(st, 1.0)
@@ -147,6 +159,16 @@ m.CreateExtentAttr([(-HEAD_R, -HEAD_R, 0), (HEAD_R, HEAD_R, HEAD_H)])
 m.CreateDisplayColorAttr([Gf.Vec3f(0.1, 0.45, 0.9)])
 UsdPhysics.CollisionAPI.Apply(m.GetPrim())
 UsdPhysics.MeshCollisionAPI.Apply(m.GetPrim()).CreateApproximationAttr("convexHull")
+if hood is not None:
+    # 一辺 1 m の立方体を中心に配置し、各軸の倍率で胴の寸法に合わせる。
+    size, center = hood
+    box = UsdGeom.Cube.Define(st, "/plug/hood")
+    box.CreateSizeAttr(1.0)
+    box.CreateExtentAttr([(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)])
+    box.AddTranslateOp().Set(Gf.Vec3d(*center))
+    box.AddScaleOp().Set(Gf.Vec3f(*size))
+    box.CreateDisplayColorAttr([Gf.Vec3f(0.1, 0.75, 0.35)])
+    UsdPhysics.CollisionAPI.Apply(box.GetPrim())
 st.GetRootLayer().Save()
 print("[B] plug usd: " + plug_path, flush=True)
 print("[B] DONE", flush=True)
