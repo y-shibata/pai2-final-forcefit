@@ -20,8 +20,12 @@ def write_run(root, group, policy, force, seed, count, successes, latched_only=(
     condition = {"name": name, "seed": seed if saved_seed is None else saved_seed, "episodes": count,
                  "ckpt_step": "020000", "ckpt_policy_type": policy, "ckpt_dataset_name": row.dataset_name,
                  "train_blank": row.train_blank, "eval_blank": row.eval_blank, "train_blank_verified": True}
-    if group == "hoodwrist":
+    if group in ("hoodwrist", "hoodk2000", "hoodk6000"):
         condition["plug_usd"] = "assets/hood/snap_plug_hood.usda"
+    if group == "hoodk2000":
+        condition["latch_k"] = 2000
+    if group == "hoodk6000":
+        condition["latch_k"] = 6000
     (run / "condition.json").write_text(json.dumps(condition))
     if done:
         record = {"name": name, "episodes": count, "server_state_dim": 10 if force == "force" else 4}
@@ -57,16 +61,46 @@ def test_read_results_checks_plug_usd(group, replacement):
             read_results(run)
 
 
-@pytest.mark.parametrize("seed", [303, 304])
+@pytest.mark.parametrize("group, replacement", [
+    ("hoodk2000", {}),
+    ("hoodk2000", {"latch_k": 6000}),
+    ("hoodk2000", {"latch_k": 2000.0}),
+    ("hoodk2000", {"latch_k": "2000"}),
+    ("hoodk6000", {"latch_k": True}),
+    ("hoodk6000", {"latch_k": None}),
+    ("hoodk6000", {"latch_k": 0}),
+    ("hoodwrist", {"latch_k": 0}),
+    ("hoodwrist", {"latch_k": 4000}),
+    ("topwrist", {"latch_k": None}),
+    ("base", {"latch_k": False}),
+])
+def test_read_results_checks_latch_k(group, replacement):
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / write_run(root, group, "smolvla", "force", 301, 1, [0])
+        condition, episodes = read_results(run)
+        assert episodes == {0: (True, True)}
+        # 爪の強さだけを書き換え、完了前と完了後に同じ照合が掛かることを確かめる。
+        condition.pop("latch_k", None)
+        condition.update(replacement)
+        (run / "condition.json").write_text(json.dumps(condition))
+        for require_done in (False, True):
+            with pytest.raises(ValueError, match="latch_k"):
+                read_results(run, require_done=require_done)
+
+
+@pytest.mark.parametrize("group, seed", [
+    ("hoodwrist", 303), ("hoodwrist", 304), ("hoodk2000", 301), ("hoodk6000", 302),
+])
 @pytest.mark.parametrize("field, value", [
     ("plug_usd", None),
     ("plug_usd", "assets/snap_plug.usda"),
     ("ckpt_dataset_name", "e2_topwrist_force"),
 ])
-def test_hood_more_read_results(seed, field, value):
+def test_hood_smolvla_read_results(group, seed, field, value):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
-        run = root / write_run(root, "hoodwrist", "smolvla", "force", seed, 1, [0])
+        run = root / write_run(root, group, "smolvla", "force", seed, 1, [0])
         condition, episodes = read_results(run)
         assert episodes == {0: (True, True)}
         # カメラが同じでも、胴なしの部品や学習データの記録は受け付けない。
@@ -79,7 +113,7 @@ def test_hood_more_read_results(seed, field, value):
             read_results(run)
 
 
-def test_hood_smolvla_summary_and_pairs_with_more_seeds():
+def test_hood_smolvla_summary_and_pairs_by_latch_strength():
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         # 異なる種で同じ回番号を使い、種をまたいで対にしたり上書きしたりしないことを確かめる。
@@ -98,12 +132,29 @@ def test_hood_smolvla_summary_and_pairs_with_more_seeds():
         write_run(root, "hoodwrist", "smolvla", "noforce", 303, 50, [0])
         write_run(root, "hoodwrist", "smolvla", "force", 304, 50, [0, 2, 3])
         write_run(root, "hoodwrist", "smolvla", "noforce", 304, 50, [2])
+        # 重みと種が同じでも、爪の強さごとに成功率と対を別々に数える。
+        write_run(root, "hoodk2000", "smolvla", "force", 301, 50, [0, 1])
+        write_run(root, "hoodk2000", "smolvla", "noforce", 301, 50, [0])
+        write_run(root, "hoodk2000", "smolvla", "force", 302, 50, [0])
+        write_run(root, "hoodk2000", "smolvla", "noforce", 302, 50, [])
+        write_run(root, "hoodk6000", "smolvla", "force", 301, 50, [])
+        write_run(root, "hoodk6000", "smolvla", "noforce", 301, 50, [1, 2])
+        write_run(root, "hoodk6000", "smolvla", "force", 302, 50, [0])
+        write_run(root, "hoodk6000", "smolvla", "noforce", 302, 50, [0, 1])
         results = agg_e2.load_results(root)
         assert list(agg_e2.summary_rows(results)) == [
+            ("hoodk2000", "smolvla", "force", 100, 3, 0.03, 3, "301+302"),
+            ("hoodk2000", "smolvla", "noforce", 100, 1, 0.01, 1, "301+302"),
+            ("hoodk6000", "smolvla", "force", 100, 1, 0.01, 1, "301+302"),
+            ("hoodk6000", "smolvla", "noforce", 100, 4, 0.04, 4, "301+302"),
             ("hoodwrist", "smolvla", "force", 200, 8, 0.04, 8, "301+302+303+304"),
             ("hoodwrist", "smolvla", "noforce", 200, 4, 0.02, 4, "301+302+303+304"),
         ]
-        assert list(agg_e2.pair_rows(results)) == [("hoodwrist", "smolvla", 200, 5, 1, 0.21875)]
+        assert list(agg_e2.pair_rows(results)) == [
+            ("hoodk2000", "smolvla", 100, 2, 0, 0.5),
+            ("hoodk6000", "smolvla", 100, 0, 3, 0.25),
+            ("hoodwrist", "smolvla", 200, 5, 1, 0.21875),
+        ]
 
 
 def test_hood_summary_and_pairs_are_separate_from_topwrist(capsys):
@@ -270,6 +321,7 @@ def test_duplicate_seed_stops_before_writing(capsys):
 @pytest.mark.parametrize("group, other, seed", [
     ("base", "base", 302), ("base", "cut_front", 302), ("base", "cut_wrist", 302),
     ("cut_front", "cut_wrist", 302), ("hoodwrist", "hoodwrist", 303), ("hoodwrist", "hoodwrist", 304),
+    ("hoodk2000", "hoodwrist", 303), ("hoodk6000", "hoodwrist", 302), ("hoodk2000", "hoodk6000", 301),
 ])
 def test_checkpoint_conflict_stops_before_writing(capsys, group, other, seed):
     with TemporaryDirectory() as tmp:

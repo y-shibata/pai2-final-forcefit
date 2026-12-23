@@ -8,9 +8,9 @@ from math import comb
 from pathlib import Path
 
 if __package__:
-    from .e2_conditions import CHECKPOINT_FIELDS, read_results
+    from .e2_conditions import CHECKPOINT_FIELDS, conditions, read_results
 else:
-    from e2_conditions import CHECKPOINT_FIELDS, read_results
+    from e2_conditions import CHECKPOINT_FIELDS, conditions, read_results
 
 
 SUMMARY_HEADER = ("group", "policy", "force", "episodes", "success", "success_rate", "latched", "seeds")
@@ -40,6 +40,8 @@ def load_results(root):
     if not runs:
         raise ValueError("条件の出力先がありません")
     selected = {}
+    # 条件表の重みのパスで照合すれば、同じ重みを使う配置が一部だけでも比較できる。
+    ckpt_by_name = {row.name: row.ckpt for rows in conditions().values() for row in rows}
     checkpoints = {}
     for run in runs:
         try:
@@ -56,9 +58,7 @@ def load_results(root):
         if key in selected:
             other = selected[key][0]
             raise DuplicateCondition(f"{other.name} と {run.name} でグループ・方策・力覚・種が重複しています")
-        # 同じ重みを使う配置で最初の結果を共有し、base がなくても cut 同士を照合する。
-        training_group = "base" if group in ("cut_front", "cut_wrist") else group
-        first = checkpoints.setdefault((training_group, policy, force), condition)
+        first = checkpoints.setdefault(ckpt_by_name[run.name], condition)
         check_checkpoint(first, condition)
         selected[key] = run, seed_tag, episodes
 

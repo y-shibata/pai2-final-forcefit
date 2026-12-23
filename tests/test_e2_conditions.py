@@ -28,15 +28,16 @@ def list_rows(*groups):
 
 def test_groups_order_and_unique_ports():
     all_rows = list_rows()
-    assert len(all_rows) == len({row[0] for row in all_rows}) == 44
+    assert len(all_rows) == len({row[0] for row in all_rows}) == 52
     assert all(len(row) == 11 for row in all_rows)
-    assert [int(row[2]) for row in all_rows] == list(range(5701, 5745))
+    assert [int(row[2]) for row in all_rows] == list(range(5701, 5753))
     assert list_rows("top") == all_rows[:8]
     assert list_rows("topwrist") == all_rows[8:16]
     assert list_rows("base") == all_rows[16:24]
     assert list_rows("cut") == all_rows[24:32]
     assert list_rows("hood") == all_rows[32:40]
-    assert list_rows("hood_more") == all_rows[40:]
+    assert list_rows("hood_more") == all_rows[40:44]
+    assert list_rows("hood_latch") == all_rows[44:]
     assert list_rows("cut", "top") == all_rows[24:32] + all_rows[:8]
     assert command("list", "--groups", "other").returncode == 2
 
@@ -122,10 +123,11 @@ def test_condition_columns(layout, server, dataset, data, ckpt, s301, s302):
     policy, server_args = server
     for seed, (name, port) in ((301, s301), (302, s302)):
         row = find_condition(name)
+        assert type(row.latch_k) is int
         assert row._asdict() == dict(
             name=name, ckpt=ckpt, port=port, episodes=50, seed=seed, cam=cam,
             eval_blank=evaluation, train_blank=train, data=data, server_args=server_args,
-            rollout_cam_args=camera_args, dataset_name=dataset, policy=policy, plug_usd=plug,
+            rollout_cam_args=camera_args, dataset_name=dataset, policy=policy, plug_usd=plug, latch_k=0,
         )
         assert row.tsv().split("\t") == [
             name, ckpt, str(port), "50", str(seed), cam, BLANK_TSV[evaluation], BLANK_TSV[train],
@@ -133,32 +135,49 @@ def test_condition_columns(layout, server, dataset, data, ckpt, s301, s302):
         ]
 
 
-def test_hood_more_conditions_and_list():
-    force = (
-        "train_runpod/smolvla_force_hood_topwrist/checkpoints/020000/pretrained_model",
-        "hood_topwrist_force", "data/hood_topwrist_force",
-    )
-    noforce = (
-        "train_runpod/smolvla_noforce_hood_topwrist/checkpoints/020000/pretrained_model",
-        "hood_topwrist_noforce", "data/hood_topwrist_noforce",
-    )
+HOOD_FORCE = (
+    "train_runpod/smolvla_force_hood_topwrist/checkpoints/020000/pretrained_model",
+    "hood_topwrist_force", "data/hood_topwrist_force",
+)
+HOOD_NOFORCE = (
+    "train_runpod/smolvla_noforce_hood_topwrist/checkpoints/020000/pretrained_model",
+    "hood_topwrist_noforce", "data/hood_topwrist_noforce",
+)
+
+
+@pytest.mark.parametrize("group, expected", [
+    ("hood_more", [
+        ("e2_hoodwrist_smolvla_force_s303", 5741, 303, 0, *HOOD_FORCE),
+        ("e2_hoodwrist_smolvla_noforce_s303", 5742, 303, 0, *HOOD_NOFORCE),
+        ("e2_hoodwrist_smolvla_force_s304", 5743, 304, 0, *HOOD_FORCE),
+        ("e2_hoodwrist_smolvla_noforce_s304", 5744, 304, 0, *HOOD_NOFORCE),
+    ]),
+    ("hood_latch", [
+        ("e2_hoodk2000_smolvla_force_s301", 5745, 301, 2000, *HOOD_FORCE),
+        ("e2_hoodk6000_smolvla_force_s301", 5746, 301, 6000, *HOOD_FORCE),
+        ("e2_hoodk2000_smolvla_noforce_s301", 5747, 301, 2000, *HOOD_NOFORCE),
+        ("e2_hoodk6000_smolvla_noforce_s301", 5748, 301, 6000, *HOOD_NOFORCE),
+        ("e2_hoodk2000_smolvla_force_s302", 5749, 302, 2000, *HOOD_FORCE),
+        ("e2_hoodk6000_smolvla_force_s302", 5750, 302, 6000, *HOOD_FORCE),
+        ("e2_hoodk2000_smolvla_noforce_s302", 5751, 302, 2000, *HOOD_NOFORCE),
+        ("e2_hoodk6000_smolvla_noforce_s302", 5752, 302, 6000, *HOOD_NOFORCE),
+    ]),
+])
+def test_hood_smolvla_conditions_and_list(group, expected):
     # 実行順と、一覧には出ない学習データ名・方策・部品も含めて確認する。
-    expected = [
-        ("e2_hoodwrist_smolvla_force_s303", 5741, 303, *force),
-        ("e2_hoodwrist_smolvla_noforce_s303", 5742, 303, *noforce),
-        ("e2_hoodwrist_smolvla_force_s304", 5743, 304, *force),
-        ("e2_hoodwrist_smolvla_noforce_s304", 5744, 304, *noforce),
-    ]
-    rows = list_rows("hood_more")
-    assert len(rows) == 4
-    for fields, (name, port, seed, ckpt, dataset, data) in zip(rows, expected):
+    rows = list_rows(group)
+    assert len(rows) == len(expected)
+    for fields, (name, port, seed, latch_k, ckpt, dataset, data) in zip(rows, expected):
         assert fields == [
             name, ckpt, str(port), "50", str(seed), "top", "-", "-", data, "--n_action_steps 10", FRONT,
         ]
-        assert find_condition(name)._asdict() == dict(
+        row = find_condition(name)
+        assert type(row.latch_k) is int
+        assert row._asdict() == dict(
             name=name, ckpt=ckpt, port=port, episodes=50, seed=seed, cam="top",
             eval_blank=(), train_blank=(), data=data, server_args="--n_action_steps 10",
             rollout_cam_args=FRONT, dataset_name=dataset, policy="smolvla", plug_usd="assets/hood/snap_plug_hood.usda",
+            latch_k=latch_k,
         )
 
 
@@ -196,6 +215,9 @@ def test_check_blank_rejects(train, evaluation, eval_only):
     ("e2_hoodwrist_smolvla_force_s303", '{"blank_cams":[]}', 0),
     ("e2_hoodwrist_smolvla_force_s303", '{"blank_cams":["wrist"]}', 2),
     ("e2_hoodwrist_smolvla_noforce_s304", None, 2),
+    ("e2_hoodk2000_smolvla_force_s301", '{"blank_cams":[]}', 0),
+    ("e2_hoodk2000_smolvla_force_s301", '{"blank_cams":["wrist"]}', 2),
+    ("e2_hoodk6000_smolvla_noforce_s302", None, 2),
     ("e2_top_act_force_s301", '{"blank_cams":[]}', 2),
     ("e2_topwrist_act_force_s301", '{"blank_cams":["front"]}', 2),
     ("e2_top_act_force_s301", '{"blank_cams":"wrist"}', 2),

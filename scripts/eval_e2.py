@@ -42,6 +42,8 @@ def build_rollout_command(row, out, proto, isaac_env, record):
     if row.plug_usd:
         # シミュレーターの作業ディレクトリは Isaac Lab なので、絶対パスを渡す。
         command.extend(["--plug_usd", str(ROOT / row.plug_usd)])
+    if row.latch_k:
+        command.extend(["--latch_k", str(row.latch_k)])
     if record:
         command.append("--record")
     return command
@@ -499,9 +501,11 @@ def run_condition(row, make_server_command, rollout_cmd, *, out, ckpt, data, rol
         if monitor.signum:
             return 128 + monitor.signum
         condition = row._asdict()
+        # シミュレーターの既定値を使う項目は省き、従来の記録形式を保つ。
         if not row.plug_usd:
-            # 既定の部品を使う条件では、従来の記録形式を保つ。
             del condition["plug_usd"]
+        if not row.latch_k:
+            del condition["latch_k"]
         condition.update(weights, record=record, git_head=head.decode() if head else "",
                          git_dirty=bool(changes) if changes is not None else None)
         write_json(out / "condition.json", condition)

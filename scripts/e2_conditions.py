@@ -16,10 +16,13 @@ class Layout(NamedTuple):
     eval_blank: tuple
     eval_only: bool = False
     plug_usd: str = ""
+    training: str = ""
+    latch_k: int = 0
 
 
-# hood と hood_more は同じ部品とカメラを使い、評価する方策と種だけが異なる。
-HOOD_LAYOUT = Layout("hoodwrist", "top", (), (), plug_usd="assets/hood/snap_plug_hood.usda")
+# 胴つきの配置は、評価時に爪の強さを変えても同じ学習データと重みを使う。
+HOOD_LAYOUT = Layout("hoodwrist", "top", (), (), plug_usd="assets/hood/snap_plug_hood.usda",
+                     training="hood_topwrist")
 
 # cut では同じ重みを使い、評価時だけ片方のカメラを黒くする。
 GROUPS = {
@@ -32,6 +35,10 @@ GROUPS = {
     ),
     "hood": (HOOD_LAYOUT,),
     "hood_more": (HOOD_LAYOUT,),
+    "hood_latch": (
+        HOOD_LAYOUT._replace(label="hoodk2000", latch_k=2000),
+        HOOD_LAYOUT._replace(label="hoodk6000", latch_k=6000),
+    ),
 }
 SERVER_ARGS = {"act": "--ensemble 0.01", "smolvla": "--n_action_steps 10"}
 CAM_ARGS = {
@@ -55,12 +62,13 @@ class Condition(NamedTuple):
     dataset_name: str
     policy: str
     plug_usd: str = ""
+    latch_k: int = 0  # 爪のばねの強さ（N/m）。0 のときはシミュレーターの既定値を使う。
 
     def tsv(self):
         """シェルで列がずれないよう、空のカメラ一覧は - で表す。"""
         fields = self._asdict()
-        # 重みの照合と部品の指定は Python 側で扱い、一覧は従来の 11 列を保つ。
-        del fields["dataset_name"], fields["policy"], fields["plug_usd"]
+        # 重みの照合と部品・爪の指定は Python 側で扱い、一覧は従来の 11 列を保つ。
+        del fields["dataset_name"], fields["policy"], fields["plug_usd"], fields["latch_k"]
         for key in ("eval_blank", "train_blank"):
             fields[key] = ",".join(camera_names(fields[key])) or "-"
         return "\t".join(map(str, fields.values()))
@@ -93,15 +101,14 @@ def conditions():
     port = 5701
     for group, layouts in GROUPS.items():
         groups[group] = []
-        policies = ("smolvla",) if group in ("cut", "hood_more") else SERVER_ARGS
+        policies = ("smolvla",) if group in ("cut", "hood_more", "hood_latch") else SERVER_ARGS
         seeds = (303, 304) if group == "hood_more" else (301, 302)
-        # cut でも同じ種・力覚の中で front と wrist を順に評価する。
+        # cut と hood_latch は、同じ種・力覚の中で 2 つの配置を順に評価する。
         for policy, seed, force, layout in product(policies, seeds, ("force", "noforce"), layouts):
             check_blank(layout.train_blank, layout.eval_blank, layout.eval_only)
             model = f"{policy}_{force}"
             if layout.cam == "top":
-                # 胴つきの配置名は hoodwrist だが、学習データと重みには hood_topwrist を使う。
-                training = "hood_topwrist" if layout == HOOD_LAYOUT else f"e2_{layout.label}"
+                training = layout.training or f"e2_{layout.label}"
                 dataset_name = f"{training}_{force}"
                 data = f"data/{dataset_name}"
                 ckpt = f"train_runpod/{model}_{training}/checkpoints/020000/pretrained_model"
@@ -112,7 +119,7 @@ def conditions():
             groups[group].append(Condition(
                 f"e2_{layout.label}_{model}_s{seed}", ckpt, port, 50, seed, layout.cam,
                 layout.eval_blank, layout.train_blank, data, SERVER_ARGS[policy], CAM_ARGS[layout.cam],
-                dataset_name, policy, layout.plug_usd,
+                dataset_name, policy, layout.plug_usd, layout.latch_k,
             ))
             port += 1
     return groups
@@ -214,6 +221,12 @@ def read_results(run, *, row=None, require_done=True):
     elif "plug_usd" in condition:
         # 既定の部品を使った記録には、空文字や null でもこの項目は存在しない。
         raise ValueError("既定の部品を使う条件の condition.json に plug_usd があります")
+    if expected.latch_k:
+        latch_k = condition.get("latch_k")
+        if type(latch_k) is not int or latch_k != expected.latch_k:
+            raise ValueError(f"condition.json の latch_k は整数の {expected.latch_k} が必要です")
+    elif "latch_k" in condition:
+        raise ValueError("爪の強さが既定の条件の condition.json に latch_k があります")
     count = condition.get("episodes")
     if type(count) is not int or count < 1:
         raise ValueError("condition.json の episodes が正の整数ではありません")

@@ -26,6 +26,8 @@ NOFORCE = "e2_base_act_noforce_s301"
 TOP = "e2_top_act_force_s301"
 HOOD = "e2_hoodwrist_act_force_s301"
 HOOD_MORE = "e2_hoodwrist_smolvla_force_s303"
+HOOD_K2000 = "e2_hoodk2000_smolvla_force_s301"
+HOOD_K6000 = "e2_hoodk6000_smolvla_noforce_s302"
 # 実行機の設定を使わず、固定値への書き換えも検出できるようにする。
 CONSENT = {"OMNI_KIT_ACCEPT_EULA": "test-kit", "ACCEPT_EULA": "test-eula", "PRIVACY_CONSENT": "test-privacy"}
 
@@ -243,7 +245,7 @@ assert all(os.environ.get(name) == value for name, value in {CONSENT!r}.items())
     assert os.environ.get(telemetry) == parent_telemetry
 
 
-@pytest.mark.parametrize("name", [HOOD, HOOD_MORE])
+@pytest.mark.parametrize("name", [HOOD, HOOD_MORE, HOOD_K2000, HOOD_K6000])
 @pytest.mark.parametrize("directory", [False, True])
 def test_missing_hood_plug_never_starts_children(root, capsys, name, directory):
     # 重みとデータがそろっていても、部品がない場合や同名のディレクトリでは起動しない。
@@ -271,6 +273,7 @@ def test_hood_more_record_and_resume(root, name, seed, port, dim, dataset):
     saved = json.loads((out / "condition.json").read_text())
     assert (saved["name"], saved["seed"], saved["port"], saved["episodes"]) == (name, seed, port, 50)
     assert saved["plug_usd"] == "assets/hood/snap_plug_hood.usda"
+    assert "latch_k" not in saved
     assert saved["ckpt_dataset_name"] == dataset
     assert saved["ckpt_policy_type"] == "smolvla" and saved["ckpt_step"] == "020000"
     assert saved["train_blank"] == saved["eval_blank"] == []
@@ -278,6 +281,44 @@ def test_hood_more_record_and_resume(root, name, seed, port, dim, dataset):
     assert saved["record"] is False
     # 再開時は、記録を照合して完了済みの条件を飛ばす。
     assert run(case) == (0, [])
+
+
+@pytest.mark.parametrize("name, dim, latch_k, wrong", [
+    (HOOD_K2000, 10, 2000, 6000),
+    (HOOD_K6000, 4, 6000, 2000),
+])
+def test_hood_latch_record_and_resume(root, name, dim, latch_k, wrong, capsys):
+    case = prepare(root, name, episodes=50)
+    row, out, _ = case
+    (root / "assets/hood").mkdir(parents=True)
+    (root / "assets/hood/snap_plug_hood.usda").touch()
+    assert run(case, server(dims=(dim,)), rollout(out, count=50))[0] == 0
+    path = out / "condition.json"
+    saved = json.loads(path.read_text())
+    assert type(saved["latch_k"]) is int and saved["latch_k"] == latch_k
+    assert saved["plug_usd"] == "assets/hood/snap_plug_hood.usda"
+    assert saved["train_blank_source"] == "blank_cams.json+stats.json"
+    assert run(case) == (0, [])
+
+    # キューからも一時ディレクトリの完了記録だけを調べ、爪の強さが異なれば飛ばさない。
+    resume = python("""
+import sys
+from pathlib import Path
+from scripts import eval_e2
+eval_e2.ROOT = Path(sys.argv[1])
+sys.exit(eval_e2.main([sys.argv[2]]))
+""", root)
+    with checked_children() as children:
+        assert eval_queue_e2.run_queue([row], resume, wait_seconds=0) == 0
+    assert [child.returncode for child in children] == [0]
+    content = json.dumps({**saved, "latch_k": wrong})
+    path.write_text(content)
+    assert run(case) == (3, [])
+    assert "latch_k" in capsys.readouterr().err
+    with checked_children() as children:
+        assert eval_queue_e2.run_queue([row], resume, wait_seconds=0) == 1
+    assert [child.returncode for child in children] == [3]
+    assert path.read_text() == content
 
 
 @pytest.mark.parametrize("name, changes, dirty", [
@@ -295,6 +336,7 @@ def test_completed_metadata_and_logs(root, name, changes, dirty, monkeypatch):
     saved = (out / "condition.json").read_text()
     assert str(root) not in saved and str(ckpt) not in saved
     condition = json.loads(saved)
+    assert "latch_k" not in condition
     if name == HOOD:
         assert condition["plug_usd"] == "assets/hood/snap_plug_hood.usda"
     else:
@@ -776,7 +818,7 @@ def test_same_checks_before_completion_and_on_resume(root, damage):
     ("ckpt_step", "last"), ("ckpt_step", "020000 "), ("ckpt_step", 20000), ("ckpt_step", ""),
     ("ckpt_policy_type", "smolvla"), ("ckpt_dataset_name", "ur3e_snap1_noforce"),
     ("train_blank", ["wrist"]), ("eval_blank", ["front"]), ("train_blank_verified", False),
-    ("train_blank_verified", 1),
+    ("train_blank_verified", 1), ("latch_k", 0),
     *[(key, None) for key in ("ckpt_step", "ckpt_policy_type", "ckpt_dataset_name",
                               "train_blank", "eval_blank", "train_blank_verified")],
 ])

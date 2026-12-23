@@ -21,16 +21,23 @@ def test_group_selection(monkeypatch):
     monkeypatch.setattr(eval_queue_e2, "run_queue", lambda rows, command: (rows, command))
     rows, command = eval_queue_e2.main([])
     assert rows == [row for group in table.values() for row in group]
-    assert len(rows) == 44
+    assert len(rows) == 52
     assert [row.name for row in rows[:40:8]] == [
         "e2_top_act_force_s301", "e2_topwrist_act_force_s301", "e2_base_act_force_s301",
         "e2_cut_front_smolvla_force_s301", "e2_hoodwrist_act_force_s301",
     ]
     assert eval_queue_e2.main(["hood"])[0] == rows[32:40]
-    assert eval_queue_e2.main(["hood_more"])[0] == rows[40:]
-    assert [row.name for row in rows[40:]] == [
+    assert eval_queue_e2.main(["hood_more"])[0] == rows[40:44]
+    assert [row.name for row in rows[40:44]] == [
         "e2_hoodwrist_smolvla_force_s303", "e2_hoodwrist_smolvla_noforce_s303",
         "e2_hoodwrist_smolvla_force_s304", "e2_hoodwrist_smolvla_noforce_s304",
+    ]
+    assert eval_queue_e2.main(["hood_latch"])[0] == rows[44:]
+    assert [row.name for row in rows[44:]] == [
+        "e2_hoodk2000_smolvla_force_s301", "e2_hoodk6000_smolvla_force_s301",
+        "e2_hoodk2000_smolvla_noforce_s301", "e2_hoodk6000_smolvla_noforce_s301",
+        "e2_hoodk2000_smolvla_force_s302", "e2_hoodk6000_smolvla_force_s302",
+        "e2_hoodk2000_smolvla_noforce_s302", "e2_hoodk6000_smolvla_noforce_s302",
     ]
     assert command == [sys.executable, "-B", "scripts/eval_e2.py"]
     assert eval_queue_e2.main(["cut", "top", "cut"])[0] == table["cut"] + table["top"]

@@ -52,6 +52,8 @@ def test_adm_run_syntax_and_launch():
     ("e2_hoodwrist_smolvla_noforce_s303", "5742", ["--n_action_steps", "10"]),
     ("e2_hoodwrist_smolvla_force_s304", "5743", ["--n_action_steps", "10"]),
     ("e2_hoodwrist_smolvla_noforce_s304", "5744", ["--n_action_steps", "10"]),
+    ("e2_hoodk2000_smolvla_force_s301", "5745", ["--n_action_steps", "10"]),
+    ("e2_hoodk6000_smolvla_noforce_s302", "5752", ["--n_action_steps", "10"]),
 ])
 def test_server_command(name, port, options):
     row = find_condition(name)
@@ -64,7 +66,7 @@ TOP_CAMERA = ["--front_eye", "0.30", "0.0", "0.92", "--front_look", "0.30", "0.0
 HOOD_PLUG = ["--plug_usd", str(SCRIPTS.parent / "assets/hood/snap_plug_hood.usda")]
 
 
-@pytest.mark.parametrize("name, port, seed, camera, plug", [
+@pytest.mark.parametrize("name, port, seed, camera, part_args", [
     ("e2_top_act_force_s301", "5701", "301", TOP_CAMERA, []),
     ("e2_topwrist_act_force_s301", "5709", "301", TOP_CAMERA, []),
     ("e2_base_act_force_s301", "5717", "301", [], []),
@@ -74,9 +76,11 @@ HOOD_PLUG = ["--plug_usd", str(SCRIPTS.parent / "assets/hood/snap_plug_hood.usda
     ("e2_hoodwrist_smolvla_noforce_s303", "5742", "303", TOP_CAMERA, HOOD_PLUG),
     ("e2_hoodwrist_smolvla_force_s304", "5743", "304", TOP_CAMERA, HOOD_PLUG),
     ("e2_hoodwrist_smolvla_noforce_s304", "5744", "304", TOP_CAMERA, HOOD_PLUG),
+    ("e2_hoodk2000_smolvla_force_s301", "5745", "301", TOP_CAMERA, [*HOOD_PLUG, "--latch_k", "2000"]),
+    ("e2_hoodk6000_smolvla_noforce_s302", "5752", "302", TOP_CAMERA, [*HOOD_PLUG, "--latch_k", "6000"]),
 ])
 @pytest.mark.parametrize("record", [False, True])
-def test_rollout_command(name, port, seed, camera, plug, record):
+def test_rollout_command(name, port, seed, camera, part_args, record):
     row = find_condition(name)
     command = eval_e2.build_rollout_command(row, "my output", Path("my proto"), Path("my env"), record)
     assert command == [
@@ -84,7 +88,7 @@ def test_rollout_command(name, port, seed, camera, plug, record):
         "--usd", "my proto/assets/ur3e_2f85.usda", "--out", "my output", "--controller", "remote",
         "--port", port, "--episodes", "50", "--num_envs", "25", "--seed", seed,
         "--force_noise", "0.5", "--sock_dz_mm", "6", "--max_offset_mm", "1", "--shots", "2",
-        *camera, *plug,
+        *camera, *part_args,
     ] + (["--record"] if record else [])
 
 
