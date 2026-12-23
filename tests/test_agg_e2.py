@@ -57,6 +57,55 @@ def test_read_results_checks_plug_usd(group, replacement):
             read_results(run)
 
 
+@pytest.mark.parametrize("seed", [303, 304])
+@pytest.mark.parametrize("field, value", [
+    ("plug_usd", None),
+    ("plug_usd", "assets/snap_plug.usda"),
+    ("ckpt_dataset_name", "e2_topwrist_force"),
+])
+def test_hood_more_read_results(seed, field, value):
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        run = root / write_run(root, "hoodwrist", "smolvla", "force", seed, 1, [0])
+        condition, episodes = read_results(run)
+        assert episodes == {0: (True, True)}
+        # カメラが同じでも、胴なしの部品や学習データの記録は受け付けない。
+        if value is None:
+            del condition[field]
+        else:
+            condition[field] = value
+        (run / "condition.json").write_text(json.dumps(condition))
+        with pytest.raises(ValueError, match=field):
+            read_results(run)
+
+
+def test_hood_smolvla_summary_and_pairs_with_more_seeds():
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # 異なる種で同じ回番号を使い、種をまたいで対にしたり上書きしたりしないことを確かめる。
+        write_run(root, "hoodwrist", "smolvla", "force", 301, 50, [0, 1])
+        write_run(root, "hoodwrist", "smolvla", "noforce", 301, 50, [0])
+        write_run(root, "hoodwrist", "smolvla", "force", 302, 50, [])
+        write_run(root, "hoodwrist", "smolvla", "noforce", 302, 50, [1])
+        results = agg_e2.load_results(root)
+        assert list(agg_e2.summary_rows(results)) == [
+            ("hoodwrist", "smolvla", "force", 100, 2, 0.02, 2, "301+302"),
+            ("hoodwrist", "smolvla", "noforce", 100, 2, 0.02, 2, "301+302"),
+        ]
+        assert list(agg_e2.pair_rows(results)) == [("hoodwrist", "smolvla", 100, 1, 1, 1.0)]
+
+        write_run(root, "hoodwrist", "smolvla", "force", 303, 50, [0, 1, 2])
+        write_run(root, "hoodwrist", "smolvla", "noforce", 303, 50, [0])
+        write_run(root, "hoodwrist", "smolvla", "force", 304, 50, [0, 2, 3])
+        write_run(root, "hoodwrist", "smolvla", "noforce", 304, 50, [2])
+        results = agg_e2.load_results(root)
+        assert list(agg_e2.summary_rows(results)) == [
+            ("hoodwrist", "smolvla", "force", 200, 8, 0.04, 8, "301+302+303+304"),
+            ("hoodwrist", "smolvla", "noforce", 200, 4, 0.02, 4, "301+302+303+304"),
+        ]
+        assert list(agg_e2.pair_rows(results)) == [("hoodwrist", "smolvla", 200, 5, 1, 0.21875)]
+
+
 def test_hood_summary_and_pairs_are_separate_from_topwrist(capsys):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -218,14 +267,15 @@ def test_duplicate_seed_stops_before_writing(capsys):
         assert not out.exists() and not pairs.exists() and not result.out
 
 
-@pytest.mark.parametrize("group, other", [
-    ("base", "base"), ("base", "cut_front"), ("base", "cut_wrist"), ("cut_front", "cut_wrist"),
+@pytest.mark.parametrize("group, other, seed", [
+    ("base", "base", 302), ("base", "cut_front", 302), ("base", "cut_wrist", 302),
+    ("cut_front", "cut_wrist", 302), ("hoodwrist", "hoodwrist", 303), ("hoodwrist", "hoodwrist", 304),
 ])
-def test_checkpoint_conflict_stops_before_writing(capsys, group, other):
+def test_checkpoint_conflict_stops_before_writing(capsys, group, other, seed):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         first = write_run(root, group, "smolvla", "force", 301, 1, [])
-        second = write_run(root, other, "smolvla", "force", 302, 1, [0])
+        second = write_run(root, other, "smolvla", "force", seed, 1, [0])
         path = root / second / "condition.json"
         condition = json.loads(path.read_text())
         condition["ckpt_step"] = "030000"

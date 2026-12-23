@@ -18,6 +18,9 @@ class Layout(NamedTuple):
     plug_usd: str = ""
 
 
+# hood と hood_more は同じ部品とカメラを使い、評価する方策と種だけが異なる。
+HOOD_LAYOUT = Layout("hoodwrist", "top", (), (), plug_usd="assets/hood/snap_plug_hood.usda")
+
 # cut では同じ重みを使い、評価時だけ片方のカメラを黒くする。
 GROUPS = {
     "top": (Layout("top", "top", ("wrist",), ("wrist",)),),
@@ -27,7 +30,8 @@ GROUPS = {
         Layout("cut_front", "base", (), ("front",), eval_only=True),
         Layout("cut_wrist", "base", (), ("wrist",), eval_only=True),
     ),
-    "hood": (Layout("hoodwrist", "top", (), (), plug_usd="assets/hood/snap_plug_hood.usda"),),
+    "hood": (HOOD_LAYOUT,),
+    "hood_more": (HOOD_LAYOUT,),
 }
 SERVER_ARGS = {"act": "--ensemble 0.01", "smolvla": "--n_action_steps 10"}
 CAM_ARGS = {
@@ -89,14 +93,15 @@ def conditions():
     port = 5701
     for group, layouts in GROUPS.items():
         groups[group] = []
-        policies = ("smolvla",) if group == "cut" else SERVER_ARGS
+        policies = ("smolvla",) if group in ("cut", "hood_more") else SERVER_ARGS
+        seeds = (303, 304) if group == "hood_more" else (301, 302)
         # cut でも同じ種・力覚の中で front と wrist を順に評価する。
-        for policy, seed, force, layout in product(policies, (301, 302), ("force", "noforce"), layouts):
+        for policy, seed, force, layout in product(policies, seeds, ("force", "noforce"), layouts):
             check_blank(layout.train_blank, layout.eval_blank, layout.eval_only)
             model = f"{policy}_{force}"
             if layout.cam == "top":
                 # 胴つきの配置名は hoodwrist だが、学習データと重みには hood_topwrist を使う。
-                training = "hood_topwrist" if group == "hood" else f"e2_{layout.label}"
+                training = "hood_topwrist" if layout == HOOD_LAYOUT else f"e2_{layout.label}"
                 dataset_name = f"{training}_{force}"
                 data = f"data/{dataset_name}"
                 ckpt = f"train_runpod/{model}_{training}/checkpoints/020000/pretrained_model"

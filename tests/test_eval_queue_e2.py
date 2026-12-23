@@ -21,15 +21,30 @@ def test_group_selection(monkeypatch):
     monkeypatch.setattr(eval_queue_e2, "run_queue", lambda rows, command: (rows, command))
     rows, command = eval_queue_e2.main([])
     assert rows == [row for group in table.values() for row in group]
-    assert len(rows) == 40
-    assert [row.name for row in rows[::8]] == [
+    assert len(rows) == 44
+    assert [row.name for row in rows[:40:8]] == [
         "e2_top_act_force_s301", "e2_topwrist_act_force_s301", "e2_base_act_force_s301",
         "e2_cut_front_smolvla_force_s301", "e2_hoodwrist_act_force_s301",
     ]
-    assert eval_queue_e2.main(["hood"])[0] == rows[32:]
+    assert eval_queue_e2.main(["hood"])[0] == rows[32:40]
+    assert eval_queue_e2.main(["hood_more"])[0] == rows[40:]
+    assert [row.name for row in rows[40:]] == [
+        "e2_hoodwrist_smolvla_force_s303", "e2_hoodwrist_smolvla_noforce_s303",
+        "e2_hoodwrist_smolvla_force_s304", "e2_hoodwrist_smolvla_noforce_s304",
+    ]
     assert command == [sys.executable, "-B", "scripts/eval_e2.py"]
     assert eval_queue_e2.main(["cut", "top", "cut"])[0] == table["cut"] + table["top"]
     assert eval_queue_e2.main(["top", "other"]) == 2
+
+
+@pytest.mark.parametrize("env, record", [({}, "0"), ({"RECORD_SEEDS": "303 304"}, "1")])
+def test_hood_more_record_seeds(monkeypatch, env, record):
+    # 既定で録画する種は 301 だけなので、追加の 4 条件は明示したときだけ録画する。
+    monkeypatch.setattr(os, "environ", env)
+    command = python(f'import os; assert os.environ["RECORD"] == {record!r}')
+    with checked_children() as children:
+        assert eval_queue_e2.run_queue(conditions()["hood_more"], command, wait_seconds=0) == 0
+    assert len(children) == 4
 
 
 @pytest.mark.parametrize("consent", [CONSENT, {}])

@@ -43,16 +43,20 @@ def test_adm_run_syntax_and_launch():
         assert not re.search(rf"\b{name}\s*=", source)
 
 
-@pytest.mark.parametrize("name, options", [
-    ("e2_top_act_force_s301", ["--blank_cams", "wrist", "--ensemble", "0.01"]),
-    ("e2_base_smolvla_noforce_s302", ["--n_action_steps", "10"]),
-    ("e2_cut_front_smolvla_force_s301", ["--blank_cams", "front", "--n_action_steps", "10"]),
-    ("e2_hoodwrist_smolvla_noforce_s302", ["--n_action_steps", "10"]),
+@pytest.mark.parametrize("name, port, options", [
+    ("e2_top_act_force_s301", "5701", ["--blank_cams", "wrist", "--ensemble", "0.01"]),
+    ("e2_base_smolvla_noforce_s302", "5724", ["--n_action_steps", "10"]),
+    ("e2_cut_front_smolvla_force_s301", "5725", ["--blank_cams", "front", "--n_action_steps", "10"]),
+    ("e2_hoodwrist_smolvla_noforce_s302", "5740", ["--n_action_steps", "10"]),
+    ("e2_hoodwrist_smolvla_force_s303", "5741", ["--n_action_steps", "10"]),
+    ("e2_hoodwrist_smolvla_noforce_s303", "5742", ["--n_action_steps", "10"]),
+    ("e2_hoodwrist_smolvla_force_s304", "5743", ["--n_action_steps", "10"]),
+    ("e2_hoodwrist_smolvla_noforce_s304", "5744", ["--n_action_steps", "10"]),
 ])
-def test_server_command(name, options):
+def test_server_command(name, port, options):
     row = find_condition(name)
     assert eval_e2.build_server_command(row, Path("my model"), "my python") == [
-        "my python", "scripts/policy_server.py", "--ckpt", "my model", "--port", str(row.port), *options,
+        "my python", "scripts/policy_server.py", "--ckpt", "my model", "--port", port, *options,
     ]
 
 
@@ -60,21 +64,25 @@ TOP_CAMERA = ["--front_eye", "0.30", "0.0", "0.92", "--front_look", "0.30", "0.0
 HOOD_PLUG = ["--plug_usd", str(SCRIPTS.parent / "assets/hood/snap_plug_hood.usda")]
 
 
-@pytest.mark.parametrize("name, port, camera, plug", [
-    ("e2_top_act_force_s301", "5701", TOP_CAMERA, []),
-    ("e2_topwrist_act_force_s301", "5709", TOP_CAMERA, []),
-    ("e2_base_act_force_s301", "5717", [], []),
-    ("e2_cut_wrist_smolvla_force_s301", "5726", [], []),
-    ("e2_hoodwrist_act_force_s301", "5733", TOP_CAMERA, HOOD_PLUG),
+@pytest.mark.parametrize("name, port, seed, camera, plug", [
+    ("e2_top_act_force_s301", "5701", "301", TOP_CAMERA, []),
+    ("e2_topwrist_act_force_s301", "5709", "301", TOP_CAMERA, []),
+    ("e2_base_act_force_s301", "5717", "301", [], []),
+    ("e2_cut_wrist_smolvla_force_s301", "5726", "301", [], []),
+    ("e2_hoodwrist_act_force_s301", "5733", "301", TOP_CAMERA, HOOD_PLUG),
+    ("e2_hoodwrist_smolvla_force_s303", "5741", "303", TOP_CAMERA, HOOD_PLUG),
+    ("e2_hoodwrist_smolvla_noforce_s303", "5742", "303", TOP_CAMERA, HOOD_PLUG),
+    ("e2_hoodwrist_smolvla_force_s304", "5743", "304", TOP_CAMERA, HOOD_PLUG),
+    ("e2_hoodwrist_smolvla_noforce_s304", "5744", "304", TOP_CAMERA, HOOD_PLUG),
 ])
 @pytest.mark.parametrize("record", [False, True])
-def test_rollout_command(name, port, camera, plug, record):
+def test_rollout_command(name, port, seed, camera, plug, record):
     row = find_condition(name)
     command = eval_e2.build_rollout_command(row, "my output", Path("my proto"), Path("my env"), record)
     assert command == [
         "my env/bin/python", str(SCRIPTS / "snap_rollout_batch.py"),
         "--usd", "my proto/assets/ur3e_2f85.usda", "--out", "my output", "--controller", "remote",
-        "--port", port, "--episodes", "50", "--num_envs", "25", "--seed", "301",
+        "--port", port, "--episodes", "50", "--num_envs", "25", "--seed", seed,
         "--force_noise", "0.5", "--sock_dz_mm", "6", "--max_offset_mm", "1", "--shots", "2",
         *camera, *plug,
     ] + (["--record"] if record else [])

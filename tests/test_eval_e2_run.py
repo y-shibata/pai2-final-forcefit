@@ -25,6 +25,7 @@ BASE = "e2_base_act_force_s301"
 NOFORCE = "e2_base_act_noforce_s301"
 TOP = "e2_top_act_force_s301"
 HOOD = "e2_hoodwrist_act_force_s301"
+HOOD_MORE = "e2_hoodwrist_smolvla_force_s303"
 # 実行機の設定を使わず、固定値への書き換えも検出できるようにする。
 CONSENT = {"OMNI_KIT_ACCEPT_EULA": "test-kit", "ACCEPT_EULA": "test-eula", "PRIVACY_CONSENT": "test-privacy"}
 
@@ -124,8 +125,8 @@ def checked_children():
                     child.wait()
 
 
-def prepare(root, name=BASE, config=True):
-    row = find_condition(name)._replace(episodes=2)
+def prepare(root, name=BASE, config=True, *, episodes=2):
+    row = find_condition(name)._replace(episodes=episodes)
     ckpt = root / row.ckpt.replace("@PROTO@", str(root)).replace("/last/", "/020000/")
     ckpt.mkdir(parents=True)
     if config:
@@ -242,16 +243,41 @@ assert all(os.environ.get(name) == value for name, value in {CONSENT!r}.items())
     assert os.environ.get(telemetry) == parent_telemetry
 
 
+@pytest.mark.parametrize("name", [HOOD, HOOD_MORE])
 @pytest.mark.parametrize("directory", [False, True])
-def test_missing_hood_plug_never_starts_children(root, capsys, directory):
+def test_missing_hood_plug_never_starts_children(root, capsys, name, directory):
     # 重みとデータがそろっていても、部品がない場合や同名のディレクトリでは起動しない。
-    case = prepare(root, HOOD)
+    case = prepare(root, name)
     if directory:
         (root / "assets/hood/snap_plug_hood.usda").mkdir(parents=True)
     assert run(case) == (4, [])
     assert not (root / "out").exists()
     error = capsys.readouterr().err
     assert "部品" in error and "assets/hood/snap_plug_hood.usda" in error
+
+
+@pytest.mark.parametrize("name, seed, port, dim, dataset", [
+    (HOOD_MORE, 303, 5741, 10, "hood_topwrist_force"),
+    ("e2_hoodwrist_smolvla_noforce_s303", 303, 5742, 4, "hood_topwrist_noforce"),
+    ("e2_hoodwrist_smolvla_force_s304", 304, 5743, 10, "hood_topwrist_force"),
+    ("e2_hoodwrist_smolvla_noforce_s304", 304, 5744, 4, "hood_topwrist_noforce"),
+])
+def test_hood_more_record_and_resume(root, name, seed, port, dim, dataset):
+    case = prepare(root, name, episodes=50)
+    out = case[1]
+    (root / "assets/hood").mkdir(parents=True)
+    (root / "assets/hood/snap_plug_hood.usda").touch()
+    assert run(case, server(dims=(dim,)), rollout(out, count=50))[0] == 0
+    saved = json.loads((out / "condition.json").read_text())
+    assert (saved["name"], saved["seed"], saved["port"], saved["episodes"]) == (name, seed, port, 50)
+    assert saved["plug_usd"] == "assets/hood/snap_plug_hood.usda"
+    assert saved["ckpt_dataset_name"] == dataset
+    assert saved["ckpt_policy_type"] == "smolvla" and saved["ckpt_step"] == "020000"
+    assert saved["train_blank"] == saved["eval_blank"] == []
+    assert saved["train_blank_source"] == "blank_cams.json+stats.json"
+    assert saved["record"] is False
+    # 再開時は、記録を照合して完了済みの条件を飛ばす。
+    assert run(case) == (0, [])
 
 
 @pytest.mark.parametrize("name, changes, dirty", [
