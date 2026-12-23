@@ -28,16 +28,17 @@ def list_rows(*groups):
 
 def test_groups_order_and_unique_ports():
     all_rows = list_rows()
-    assert len(all_rows) == len({row[0] for row in all_rows}) == 52
+    assert len(all_rows) == len({row[0] for row in all_rows}) == 64
     assert all(len(row) == 11 for row in all_rows)
-    assert [int(row[2]) for row in all_rows] == list(range(5701, 5753))
+    assert [int(row[2]) for row in all_rows] == list(range(5701, 5765))
     assert list_rows("top") == all_rows[:8]
     assert list_rows("topwrist") == all_rows[8:16]
     assert list_rows("base") == all_rows[16:24]
     assert list_rows("cut") == all_rows[24:32]
     assert list_rows("hood") == all_rows[32:40]
     assert list_rows("hood_more") == all_rows[40:44]
-    assert list_rows("hood_latch") == all_rows[44:]
+    assert list_rows("hood_latch") == all_rows[44:52]
+    assert list_rows("hood_mix") == all_rows[52:]
     assert list_rows("cut", "top") == all_rows[24:32] + all_rows[:8]
     assert command("list", "--groups", "other").returncode == 2
 
@@ -143,6 +144,14 @@ HOOD_NOFORCE = (
     "train_runpod/smolvla_noforce_hood_topwrist/checkpoints/020000/pretrained_model",
     "hood_topwrist_noforce", "data/hood_topwrist_noforce",
 )
+HOOD_MIX_FORCE = (
+    "train_runpod/smolvla_force_hoodmix_topwrist/checkpoints/020000/pretrained_model",
+    "hoodmix_topwrist_force", "data/hoodmix_topwrist_force",
+)
+HOOD_MIX_NOFORCE = (
+    "train_runpod/smolvla_noforce_hoodmix_topwrist/checkpoints/020000/pretrained_model",
+    "hoodmix_topwrist_noforce", "data/hoodmix_topwrist_noforce",
+)
 
 
 @pytest.mark.parametrize("group, expected", [
@@ -161,6 +170,20 @@ HOOD_NOFORCE = (
         ("e2_hoodk6000_smolvla_force_s302", 5750, 302, 6000, *HOOD_FORCE),
         ("e2_hoodk2000_smolvla_noforce_s302", 5751, 302, 2000, *HOOD_NOFORCE),
         ("e2_hoodk6000_smolvla_noforce_s302", 5752, 302, 6000, *HOOD_NOFORCE),
+    ]),
+    ("hood_mix", [
+        ("e2_hoodmixk2000_smolvla_force_s301", 5753, 301, 2000, *HOOD_MIX_FORCE),
+        ("e2_hoodmixk4000_smolvla_force_s301", 5754, 301, 4000, *HOOD_MIX_FORCE),
+        ("e2_hoodmixk6000_smolvla_force_s301", 5755, 301, 6000, *HOOD_MIX_FORCE),
+        ("e2_hoodmixk2000_smolvla_noforce_s301", 5756, 301, 2000, *HOOD_MIX_NOFORCE),
+        ("e2_hoodmixk4000_smolvla_noforce_s301", 5757, 301, 4000, *HOOD_MIX_NOFORCE),
+        ("e2_hoodmixk6000_smolvla_noforce_s301", 5758, 301, 6000, *HOOD_MIX_NOFORCE),
+        ("e2_hoodmixk2000_smolvla_force_s302", 5759, 302, 2000, *HOOD_MIX_FORCE),
+        ("e2_hoodmixk4000_smolvla_force_s302", 5760, 302, 4000, *HOOD_MIX_FORCE),
+        ("e2_hoodmixk6000_smolvla_force_s302", 5761, 302, 6000, *HOOD_MIX_FORCE),
+        ("e2_hoodmixk2000_smolvla_noforce_s302", 5762, 302, 2000, *HOOD_MIX_NOFORCE),
+        ("e2_hoodmixk4000_smolvla_noforce_s302", 5763, 302, 4000, *HOOD_MIX_NOFORCE),
+        ("e2_hoodmixk6000_smolvla_noforce_s302", 5764, 302, 6000, *HOOD_MIX_NOFORCE),
     ]),
 ])
 def test_hood_smolvla_conditions_and_list(group, expected):
@@ -218,6 +241,9 @@ def test_check_blank_rejects(train, evaluation, eval_only):
     ("e2_hoodk2000_smolvla_force_s301", '{"blank_cams":[]}', 0),
     ("e2_hoodk2000_smolvla_force_s301", '{"blank_cams":["wrist"]}', 2),
     ("e2_hoodk6000_smolvla_noforce_s302", None, 2),
+    ("e2_hoodmixk2000_smolvla_force_s301", '{"blank_cams":[]}', 0),
+    ("e2_hoodmixk4000_smolvla_force_s301", None, 2),
+    ("e2_hoodmixk6000_smolvla_noforce_s302", '{"blank_cams":["wrist"]}', 2),
     ("e2_top_act_force_s301", '{"blank_cams":[]}', 2),
     ("e2_topwrist_act_force_s301", '{"blank_cams":["front"]}', 2),
     ("e2_top_act_force_s301", '{"blank_cams":"wrist"}', 2),

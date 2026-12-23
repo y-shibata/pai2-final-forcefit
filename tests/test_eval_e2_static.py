@@ -54,6 +54,9 @@ def test_adm_run_syntax_and_launch():
     ("e2_hoodwrist_smolvla_noforce_s304", "5744", ["--n_action_steps", "10"]),
     ("e2_hoodk2000_smolvla_force_s301", "5745", ["--n_action_steps", "10"]),
     ("e2_hoodk6000_smolvla_noforce_s302", "5752", ["--n_action_steps", "10"]),
+    ("e2_hoodmixk2000_smolvla_force_s301", "5753", ["--n_action_steps", "10"]),
+    ("e2_hoodmixk4000_smolvla_noforce_s301", "5757", ["--n_action_steps", "10"]),
+    ("e2_hoodmixk6000_smolvla_noforce_s302", "5764", ["--n_action_steps", "10"]),
 ])
 def test_server_command(name, port, options):
     row = find_condition(name)
@@ -78,6 +81,9 @@ HOOD_PLUG = ["--plug_usd", str(SCRIPTS.parent / "assets/hood/snap_plug_hood.usda
     ("e2_hoodwrist_smolvla_noforce_s304", "5744", "304", TOP_CAMERA, HOOD_PLUG),
     ("e2_hoodk2000_smolvla_force_s301", "5745", "301", TOP_CAMERA, [*HOOD_PLUG, "--latch_k", "2000"]),
     ("e2_hoodk6000_smolvla_noforce_s302", "5752", "302", TOP_CAMERA, [*HOOD_PLUG, "--latch_k", "6000"]),
+    ("e2_hoodmixk2000_smolvla_force_s301", "5753", "301", TOP_CAMERA, [*HOOD_PLUG, "--latch_k", "2000"]),
+    ("e2_hoodmixk4000_smolvla_noforce_s301", "5757", "301", TOP_CAMERA, [*HOOD_PLUG, "--latch_k", "4000"]),
+    ("e2_hoodmixk6000_smolvla_noforce_s302", "5764", "302", TOP_CAMERA, [*HOOD_PLUG, "--latch_k", "6000"]),
 ])
 @pytest.mark.parametrize("record", [False, True])
 def test_rollout_command(name, port, seed, camera, part_args, record):

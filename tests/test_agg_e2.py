@@ -11,6 +11,13 @@ from scripts import agg_e2
 from scripts.e2_conditions import find_condition, read_results
 
 
+# 評価時に爪の強さを明示する配置だけ、模擬記録にも整数で値を残す。
+LATCH_K = {
+    "hoodk2000": 2000, "hoodk6000": 6000,
+    "hoodmixk2000": 2000, "hoodmixk4000": 4000, "hoodmixk6000": 6000,
+}
+
+
 def write_run(root, group, policy, force, seed, count, successes, latched_only=(), *,
               done=True, numbers=None, directory_name=None, saved_seed=None):
     name = f"e2_{group}_{policy}_{force}_s{seed}"
@@ -20,12 +27,10 @@ def write_run(root, group, policy, force, seed, count, successes, latched_only=(
     condition = {"name": name, "seed": seed if saved_seed is None else saved_seed, "episodes": count,
                  "ckpt_step": "020000", "ckpt_policy_type": policy, "ckpt_dataset_name": row.dataset_name,
                  "train_blank": row.train_blank, "eval_blank": row.eval_blank, "train_blank_verified": True}
-    if group in ("hoodwrist", "hoodk2000", "hoodk6000"):
+    if group == "hoodwrist" or group in LATCH_K:
         condition["plug_usd"] = "assets/hood/snap_plug_hood.usda"
-    if group == "hoodk2000":
-        condition["latch_k"] = 2000
-    if group == "hoodk6000":
-        condition["latch_k"] = 6000
+    if group in LATCH_K:
+        condition["latch_k"] = LATCH_K[group]
     (run / "condition.json").write_text(json.dumps(condition))
     if done:
         record = {"name": name, "episodes": count, "server_state_dim": 10 if force == "force" else 4}
@@ -69,6 +74,11 @@ def test_read_results_checks_plug_usd(group, replacement):
     ("hoodk6000", {"latch_k": True}),
     ("hoodk6000", {"latch_k": None}),
     ("hoodk6000", {"latch_k": 0}),
+    ("hoodmixk2000", {"latch_k": 4000}),
+    ("hoodmixk4000", {}),
+    ("hoodmixk4000", {"latch_k": 0}),
+    ("hoodmixk4000", {"latch_k": 4000.0}),
+    ("hoodmixk6000", {"latch_k": "6000"}),
     ("hoodwrist", {"latch_k": 0}),
     ("hoodwrist", {"latch_k": 4000}),
     ("topwrist", {"latch_k": None}),
@@ -91,6 +101,7 @@ def test_read_results_checks_latch_k(group, replacement):
 
 @pytest.mark.parametrize("group, seed", [
     ("hoodwrist", 303), ("hoodwrist", 304), ("hoodk2000", 301), ("hoodk6000", 302),
+    ("hoodmixk2000", 301), ("hoodmixk4000", 302), ("hoodmixk6000", 301),
 ])
 @pytest.mark.parametrize("field, value", [
     ("plug_usd", None),
@@ -141,18 +152,40 @@ def test_hood_smolvla_summary_and_pairs_by_latch_strength():
         write_run(root, "hoodk6000", "smolvla", "noforce", 301, 50, [1, 2])
         write_run(root, "hoodk6000", "smolvla", "force", 302, 50, [0])
         write_run(root, "hoodk6000", "smolvla", "noforce", 302, 50, [0, 1])
+        # 部品と評価時の強さが同じでも、学習データが違う 3 配置は従来の結果と分ける。
+        write_run(root, "hoodmixk2000", "smolvla", "force", 301, 50, [0, 1, 2])
+        write_run(root, "hoodmixk2000", "smolvla", "noforce", 301, 50, [0])
+        write_run(root, "hoodmixk2000", "smolvla", "force", 302, 50, [0, 1])
+        write_run(root, "hoodmixk2000", "smolvla", "noforce", 302, 50, [])
+        write_run(root, "hoodmixk4000", "smolvla", "force", 301, 50, [2])
+        write_run(root, "hoodmixk4000", "smolvla", "noforce", 301, 50, [2, 3])
+        write_run(root, "hoodmixk4000", "smolvla", "force", 302, 50, [3])
+        write_run(root, "hoodmixk4000", "smolvla", "noforce", 302, 50, [])
+        write_run(root, "hoodmixk6000", "smolvla", "force", 301, 50, [])
+        write_run(root, "hoodmixk6000", "smolvla", "noforce", 301, 50, [0])
+        write_run(root, "hoodmixk6000", "smolvla", "force", 302, 50, [])
+        write_run(root, "hoodmixk6000", "smolvla", "noforce", 302, 50, [1])
         results = agg_e2.load_results(root)
         assert list(agg_e2.summary_rows(results)) == [
             ("hoodk2000", "smolvla", "force", 100, 3, 0.03, 3, "301+302"),
             ("hoodk2000", "smolvla", "noforce", 100, 1, 0.01, 1, "301+302"),
             ("hoodk6000", "smolvla", "force", 100, 1, 0.01, 1, "301+302"),
             ("hoodk6000", "smolvla", "noforce", 100, 4, 0.04, 4, "301+302"),
+            ("hoodmixk2000", "smolvla", "force", 100, 5, 0.05, 5, "301+302"),
+            ("hoodmixk2000", "smolvla", "noforce", 100, 1, 0.01, 1, "301+302"),
+            ("hoodmixk4000", "smolvla", "force", 100, 2, 0.02, 2, "301+302"),
+            ("hoodmixk4000", "smolvla", "noforce", 100, 2, 0.02, 2, "301+302"),
+            ("hoodmixk6000", "smolvla", "force", 100, 0, 0.0, 0, "301+302"),
+            ("hoodmixk6000", "smolvla", "noforce", 100, 2, 0.02, 2, "301+302"),
             ("hoodwrist", "smolvla", "force", 200, 8, 0.04, 8, "301+302+303+304"),
             ("hoodwrist", "smolvla", "noforce", 200, 4, 0.02, 4, "301+302+303+304"),
         ]
         assert list(agg_e2.pair_rows(results)) == [
             ("hoodk2000", "smolvla", 100, 2, 0, 0.5),
             ("hoodk6000", "smolvla", 100, 0, 3, 0.25),
+            ("hoodmixk2000", "smolvla", 100, 4, 0, 0.125),
+            ("hoodmixk4000", "smolvla", 100, 1, 1, 1.0),
+            ("hoodmixk6000", "smolvla", 100, 0, 2, 0.5),
             ("hoodwrist", "smolvla", 200, 5, 1, 0.21875),
         ]
 
@@ -318,10 +351,36 @@ def test_duplicate_seed_stops_before_writing(capsys):
         assert not out.exists() and not pairs.exists() and not result.out
 
 
+def test_hood_mix_and_hood_latch_use_separate_checkpoints(capsys):
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # 爪の強さ・種・力覚が同じでも、別の重みなら学習段階と学習元が両方違ってよい。
+        write_run(root, "hoodk2000", "smolvla", "force", 301, 1, [])
+        mixed = write_run(root, "hoodmixk2000", "smolvla", "force", 301, 1, [0])
+        path = root / mixed / "condition.json"
+        condition = json.loads(path.read_text())
+        condition.update(ckpt_step="030000", ckpt_dataset_name="hoodmix_topwrist_force")
+        path.write_text(json.dumps(condition))
+        assert list(agg_e2.summary_rows(agg_e2.load_results(root))) == [
+            ("hoodk2000", "smolvla", "force", 1, 0, 0.0, 0, "301"),
+            ("hoodmixk2000", "smolvla", "force", 1, 1, 1.0, 1, "301"),
+        ]
+        assert not capsys.readouterr().err
+
+        # 混ぜた条件に従来の学習元を記録した場合は、その条件だけを除く。
+        condition["ckpt_dataset_name"] = "hood_topwrist_force"
+        path.write_text(json.dumps(condition))
+        assert list(agg_e2.load_results(root)) == [("hoodk2000", "smolvla", "force")]
+        error = capsys.readouterr().err
+        assert mixed in error and "ckpt_dataset_name" in error
+
+
 @pytest.mark.parametrize("group, other, seed", [
     ("base", "base", 302), ("base", "cut_front", 302), ("base", "cut_wrist", 302),
     ("cut_front", "cut_wrist", 302), ("hoodwrist", "hoodwrist", 303), ("hoodwrist", "hoodwrist", 304),
     ("hoodk2000", "hoodwrist", 303), ("hoodk6000", "hoodwrist", 302), ("hoodk2000", "hoodk6000", 301),
+    ("hoodmixk2000", "hoodmixk4000", 301), ("hoodmixk2000", "hoodmixk6000", 302),
+    ("hoodmixk4000", "hoodmixk6000", 301),
 ])
 def test_checkpoint_conflict_stops_before_writing(capsys, group, other, seed):
     with TemporaryDirectory() as tmp:

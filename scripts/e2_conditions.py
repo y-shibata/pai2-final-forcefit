@@ -20,7 +20,7 @@ class Layout(NamedTuple):
     latch_k: int = 0
 
 
-# 胴つきの配置は、評価時に爪の強さを変えても同じ学習データと重みを使う。
+# 胴つきの配置では、学習データが違っても同じ部品とカメラを使う。
 HOOD_LAYOUT = Layout("hoodwrist", "top", (), (), plug_usd="assets/hood/snap_plug_hood.usda",
                      training="hood_topwrist")
 
@@ -38,6 +38,11 @@ GROUPS = {
     "hood_latch": (
         HOOD_LAYOUT._replace(label="hoodk2000", latch_k=2000),
         HOOD_LAYOUT._replace(label="hoodk6000", latch_k=6000),
+    ),
+    # 3 通りの強さを混ぜて学習した重みを使う。評価時は 4000 も明示して記録する。
+    "hood_mix": tuple(
+        HOOD_LAYOUT._replace(label=f"hoodmixk{k}", training="hoodmix_topwrist", latch_k=k)
+        for k in (2000, 4000, 6000)
     ),
 }
 SERVER_ARGS = {"act": "--ensemble 0.01", "smolvla": "--n_action_steps 10"}
@@ -101,9 +106,9 @@ def conditions():
     port = 5701
     for group, layouts in GROUPS.items():
         groups[group] = []
-        policies = ("smolvla",) if group in ("cut", "hood_more", "hood_latch") else SERVER_ARGS
+        policies = ("smolvla",) if group in ("cut", "hood_more", "hood_latch", "hood_mix") else SERVER_ARGS
         seeds = (303, 304) if group == "hood_more" else (301, 302)
-        # cut と hood_latch は、同じ種・力覚の中で 2 つの配置を順に評価する。
+        # 配置が複数ある場合は、同じ方策・種・力覚の中で定義順に評価する。
         for policy, seed, force, layout in product(policies, seeds, ("force", "noforce"), layouts):
             check_blank(layout.train_blank, layout.eval_blank, layout.eval_only)
             model = f"{policy}_{force}"

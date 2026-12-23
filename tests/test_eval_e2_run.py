@@ -28,6 +28,7 @@ HOOD = "e2_hoodwrist_act_force_s301"
 HOOD_MORE = "e2_hoodwrist_smolvla_force_s303"
 HOOD_K2000 = "e2_hoodk2000_smolvla_force_s301"
 HOOD_K6000 = "e2_hoodk6000_smolvla_noforce_s302"
+HOOD_MIX_K4000 = "e2_hoodmixk4000_smolvla_force_s301"
 # 実行機の設定を使わず、固定値への書き換えも検出できるようにする。
 CONSENT = {"OMNI_KIT_ACCEPT_EULA": "test-kit", "ACCEPT_EULA": "test-eula", "PRIVACY_CONSENT": "test-privacy"}
 
@@ -245,7 +246,7 @@ assert all(os.environ.get(name) == value for name, value in {CONSENT!r}.items())
     assert os.environ.get(telemetry) == parent_telemetry
 
 
-@pytest.mark.parametrize("name", [HOOD, HOOD_MORE, HOOD_K2000, HOOD_K6000])
+@pytest.mark.parametrize("name", [HOOD, HOOD_MORE, HOOD_K2000, HOOD_K6000, HOOD_MIX_K4000])
 @pytest.mark.parametrize("directory", [False, True])
 def test_missing_hood_plug_never_starts_children(root, capsys, name, directory):
     # 重みとデータがそろっていても、部品がない場合や同名のディレクトリでは起動しない。
@@ -256,6 +257,16 @@ def test_missing_hood_plug_never_starts_children(root, capsys, name, directory):
     assert not (root / "out").exists()
     error = capsys.readouterr().err
     assert "部品" in error and "assets/hood/snap_plug_hood.usda" in error
+
+
+def test_hood_mix_rejects_single_strength_weights(root):
+    # 同じ部品・カメラ・力覚で学習した重みでも、従来の学習データ名なら起動しない。
+    case = prepare(root, HOOD_MIX_K4000)
+    (root / "assets/hood").mkdir(parents=True)
+    (root / "assets/hood/snap_plug_hood.usda").touch()
+    (case[2] / "train_config.json").write_text('{"dataset":{"root":"data/hood_topwrist_force"}}')
+    assert run(case) == (5, [])
+    assert not case[1].exists()
 
 
 @pytest.mark.parametrize("name, seed, port, dim, dataset", [
@@ -283,11 +294,15 @@ def test_hood_more_record_and_resume(root, name, seed, port, dim, dataset):
     assert run(case) == (0, [])
 
 
-@pytest.mark.parametrize("name, dim, latch_k, wrong", [
-    (HOOD_K2000, 10, 2000, 6000),
-    (HOOD_K6000, 4, 6000, 2000),
+@pytest.mark.parametrize("name, dim, latch_k, wrong, dataset", [
+    (HOOD_K2000, 10, 2000, 6000, "hood_topwrist_force"),
+    (HOOD_K6000, 4, 6000, 2000, "hood_topwrist_noforce"),
+    ("e2_hoodmixk2000_smolvla_force_s301", 10, 2000, 4000, "hoodmix_topwrist_force"),
+    (HOOD_MIX_K4000, 10, 4000, 0, "hoodmix_topwrist_force"),
+    ("e2_hoodmixk4000_smolvla_noforce_s302", 4, 4000, 6000, "hoodmix_topwrist_noforce"),
+    ("e2_hoodmixk6000_smolvla_noforce_s302", 4, 6000, 2000, "hoodmix_topwrist_noforce"),
 ])
-def test_hood_latch_record_and_resume(root, name, dim, latch_k, wrong, capsys):
+def test_hood_latch_record_and_resume(root, name, dim, latch_k, wrong, dataset, capsys):
     case = prepare(root, name, episodes=50)
     row, out, _ = case
     (root / "assets/hood").mkdir(parents=True)
@@ -296,6 +311,7 @@ def test_hood_latch_record_and_resume(root, name, dim, latch_k, wrong, capsys):
     path = out / "condition.json"
     saved = json.loads(path.read_text())
     assert type(saved["latch_k"]) is int and saved["latch_k"] == latch_k
+    assert saved["ckpt_dataset_name"] == dataset
     assert saved["plug_usd"] == "assets/hood/snap_plug_hood.usda"
     assert saved["train_blank_source"] == "blank_cams.json+stats.json"
     assert run(case) == (0, [])

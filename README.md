@@ -101,15 +101,21 @@ python scripts/build_snap_parts.py --out assets/hood --hood_w 0.04 --hood_z0 0.0
 `base` と `cut` は `$PROTO/train_runpod/` にある同じ重みと、`$PROTO/data/ur3e_snap1_force` または `$PROTO/data/ur3e_snap1_noforce` の学習データを使う。
 各条件の重みと学習データのパスは次の `list` で確認できる。一覧の `@PROTO@` は実行時に `PROTO` の値に置き換わる。
 
-`hood`、`hood_more`、`hood_latch` は差し込み側に胴つきの部品を使う。`topwrist` と同じ位置で上と手首の両方のカメラを使い、学習時も評価時も画像を黒くしない。
+`hood`、`hood_more`、`hood_latch`、`hood_mix` は、差し込み側に同じ胴つきの部品（`assets/hood/snap_plug_hood.usda`）を使う。`topwrist` と同じ位置で上と手首の両方のカメラを使い、学習時も評価時も画像を黒くしない。
 `hood` は ACT と SmolVLA を種 301・302 で評価する。`hood_more` は同じ配置（`hoodwrist`）・学習データ・重みで、SmolVLA に種 303・304 を追加する。
 
-`hood_latch` は `hood` の SmolVLA と同じ部品・学習データ・重みを使い、種 301・302 で評価する。爪のばねの強さが 4000 N/m のときに集めたお手本で学習し、評価時だけ爪の強さを 2000 N/m と 6000 N/m に変える。
-胴つきの 3 グループには、リポジトリ直下に次のファイルとディレクトリを用意する。
+`hood_latch` と `hood_mix` は、どちらも SmolVLA を種 301・302 で評価する。
+`hood_latch` は `hood` と同じく、爪のばねの強さを 4000 N/m に固定して集めたお手本で学習した重みを使う。評価時だけ爪の強さを 2000 N/m と 6000 N/m に変える。
+`hood_mix` は、爪の強さが 2000・4000・6000 N/m のときに集めたお手本を混ぜて学習した重みを使う。評価時も 2000・4000・6000 N/m の 3 通りを試す。
 
-- 部品は `assets/hood/snap_plug_hood.usda`
-- 学習データは `data/hood_topwrist_force` と `data/hood_topwrist_noforce`
-- 重みは `train_runpod/<方策>_<force|noforce>_hood_topwrist/checkpoints/020000/pretrained_model`（方策は `act` または `smolvla`）
+胴つきの 4 グループの学習データと重みは、リポジトリ直下に用意する。
+
+- `hood`、`hood_more`、`hood_latch`
+  - 学習データは `data/hood_topwrist_force` と `data/hood_topwrist_noforce`
+  - 重みは `train_runpod/<方策>_<force|noforce>_hood_topwrist/checkpoints/020000/pretrained_model`（方策は `act` または `smolvla`）
+- `hood_mix`
+  - 学習データは `data/hoodmix_topwrist_<force|noforce>`
+  - 重みは `train_runpod/smolvla_<force|noforce>_hoodmix_topwrist/checkpoints/020000/pretrained_model`
 
 キューは条件ごとに、出力先を作る前に次の照合を行う。後の条件で照合に失敗しても、それより前の条件の評価は実行され、結果は残る。
 
@@ -117,7 +123,7 @@ python scripts/build_snap_parts.py --out assets/hood --hood_w 0.04 --hood_z0 0.0
 - リンクを解いた後の `pretrained_model` の親ディレクトリ名は、`020000` のように半角数字だけで構成されている必要がある。先頭の 0 を含めてそのまま `ckpt_step` に記録する。`last` が実ディレクトリで学習ステップを特定できない場合は、サーバーを起動せずに終了値 5 で止まる。
 - 重みの `train_config.json` にある `dataset.root` の末尾が学習データ名と一致し、`config.json` の `type` が条件の方策（`act` または `smolvla`）と一致することを確かめる。
 - 学習データの `meta/stats.json` で `observation.images.front` と `observation.images.wrist` の `max` を調べる。全要素が 0 のカメラが、学習時に黒くする指定（`train_blank`）と一致することを確かめる。
-- `blank_cams.json` の指定も `train_blank` と照合する。`top`、`topwrist`、`hood`、`hood_more`、`hood_latch` では必須で、`base` と `cut` ではファイルがある場合だけ照合する。
+- `blank_cams.json` の指定も `train_blank` と照合する。`top`、`topwrist`、`hood`、`hood_more`、`hood_latch`、`hood_mix` では必須で、`base` と `cut` ではファイルがある場合だけ照合する。
 
 ### 実行と再開
 
@@ -130,21 +136,22 @@ scripts/eval_queue_e2.sh
 python3 scripts/agg_e2.py out/e2 --out out/e2/summary.csv --pair_out out/e2/pairs.csv
 ```
 
-グループを省略すると、キューは `top`、`topwrist`、`base`、`cut`、`hood`、`hood_more`、`hood_latch` の順に全 52 条件を各 50 回評価する。
+グループを省略すると、キューは `top`、`topwrist`、`base`、`cut`、`hood`、`hood_more`、`hood_latch`、`hood_mix` の順に全 64 条件を各 50 回評価する。
 
 | 評価する条件 | 実行例 |
 | --- | --- |
-| 爪の強さを変える 8 条件（胴つきの SmolVLA、種 301・302） | `scripts/eval_queue_e2.sh hood_latch` |
+| 3 通りの爪の強さを混ぜて学習した SmolVLA の 12 条件（種 301・302） | `scripts/eval_queue_e2.sh hood_mix` |
+| 評価時だけ爪の強さを変える 8 条件（胴つきの SmolVLA、種 301・302） | `scripts/eval_queue_e2.sh hood_latch` |
 | 種を追加する 4 条件（胴つきの SmolVLA、種 303・304） | `scripts/eval_queue_e2.sh hood_more` |
 | 胴つきの 8 条件（ACT と SmolVLA、種 301・302） | `scripts/eval_queue_e2.sh hood` |
 | 胴なしの 32 条件 | `scripts/eval_queue_e2.sh top topwrist base cut` |
-| 爪の強さが既定の 44 条件 | `scripts/eval_queue_e2.sh top topwrist base cut hood hood_more` |
+| 爪の強さを指定しない 44 条件 | `scripts/eval_queue_e2.sh top topwrist base cut hood hood_more` |
 
 同意の 3 変数が 1 つでも未設定なら、どの評価も始まらない。キューは次の条件へ進む。
 `cut` は SmolVLA の評価時だけ、固定カメラと手首カメラの画像を別々の条件で黒くする。
 
 `out/e2/<条件名>/` の `condition.json` に、重みのステップ番号（`ckpt_step`）、学習データ名（`ckpt_dataset_name`）、方策の種類（`ckpt_policy_type`）、学習時と評価時に黒くしたカメラを記録する。環境変数から展開した絶対パスは記録しない。
-胴つきの 3 グループでは差し込み側の部品の相対パスを `plug_usd` に記録する。`hood_latch` ではさらに爪の強さを `latch_k` に整数で記録する。完了時、再開時、集計時に、それぞれ指定のある条件では値が条件表と一致し、指定のない条件では項目自体がないことを確認する。
+胴つきの 4 グループでは差し込み側の部品の相対パスを `plug_usd` に記録する。`hood_latch` と `hood_mix` では評価時の爪の強さを `latch_k` に整数で記録する。`hood_mix` の 4000 N/m も明示する。完了時、再開時、集計時に、指定のある条件では値が条件表と一致し、指定のない条件では項目自体がないことを確認する。
 `train_blank_verified` は学習時のカメラの照合に合格したことを表し、全条件で `true` になる。
 `train_blank_source` は照合に使ったファイルを表し、統計だけなら `stats.json`、変換時の指定も確認した場合は `blank_cams.json+stats.json` になる。
 同じ場所に `server.log`、`rollout.log` と、各回の `ep_XXXX/info.json`、`data.npz` が残る。
@@ -215,9 +222,15 @@ python3 scripts/agg_e2.py out/e2 --out out/e2/summary.csv --pair_out out/e2/pair
 次の場合は **集計全体を止める**。
 
 - 終了値 2 になるのは、条件の出力先がない、2 つの CSV に同じファイルを指定した、条件名の末尾の種が記録と一致しない、または CSV の書き込みに失敗した場合。
-- 終了値 3 になるのは、配置・方策・力覚・種の組み合わせが重複する場合、または個別の確認に通った結果のうち、同じ重みを使う条件で `ckpt_step`、`ckpt_dataset_name`、`ckpt_policy_type` のいずれかが異なる場合。条件表の重みのパスが同じなら、種や配置をまたいで照合する。`base`・`cut_front`・`cut_wrist` の間と、`hoodwrist`・`hoodk2000`・`hoodk6000` の間では、各 3 配置のうち 2 つだけでも照合する。矛盾があれば CSV を書き出す前に止まる。
+- 終了値 3 になるのは、配置・方策・力覚・種の組み合わせが重複する場合、または個別の確認に通った結果のうち、同じ重みを使う条件で `ckpt_step`、`ckpt_dataset_name`、`ckpt_policy_type` のいずれかが異なる場合。条件表の重みのパスが同じなら、種や配置をまたいで照合する。矛盾があれば CSV を書き出す前に止まる。
+
+次の各組では、同じ方策・力覚の結果が 2 配置分だけでも重みを照合する。組をまたいだ照合は行わない。
+
+- `base`、`cut_front`、`cut_wrist`
+- `hoodwrist`、`hoodk2000`、`hoodk6000`
+- `hoodmixk2000`、`hoodmixk4000`、`hoodmixk6000`
 
 `summary.csv` に成功率を、`pairs.csv` と標準出力に力覚の有無を比較した結果と McNemar 検定の両側の正確確率を出す。
 `hood` と `hood_more` の SmolVLA は配置名 `hoodwrist` でまとめる。種 301・302 の結果がそろうと力覚あり・なし各 100 回で 100 組、種 301〜304 がそろうと各 200 回で 200 組を比較する。
-`hood_latch` は両方の CSV の `group` 列で `hoodk2000` と `hoodk6000` に分ける。種 301・302 がそろうと、爪の強さごとに力覚あり・なし各 100 回で 100 組を比較する。
+両方の CSV の `group` 列で、`hood_latch` は `hoodk2000` と `hoodk6000` に、`hood_mix` は `hoodmixk2000`、`hoodmixk4000`、`hoodmixk6000` に分ける。種 301・302 がそろうと、配置ごとに力覚あり・なし各 100 回で 100 組を比較する。
 対の比較は、`snap_rollout_batch.py` が同じ種・同じ回番号なら同じ初期条件を作ることを前提にしている。
