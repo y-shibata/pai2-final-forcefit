@@ -1,0 +1,17 @@
+group,policy,force,episodes,success,success_rate,latched,seeds
+base,act,force,100,76,0.76,76,301+302
+base,act,noforce,100,69,0.69,69,301+302
+base,smolvla,force,100,75,0.75,75,301+302
+base,smolvla,noforce,100,75,0.75,75,301+302
+cut_front,smolvla,force,100,73,0.73,79,301+302
+cut_front,smolvla,noforce,100,72,0.72,96,301+302
+cut_wrist,smolvla,force,100,71,0.71,73,301+302
+cut_wrist,smolvla,noforce,100,76,0.76,81,301+302
+top,act,force,100,23,0.23,37,301+302
+top,act,noforce,100,28,0.28,40,301+302
+top,smolvla,force,100,73,0.73,79,301+302
+top,smolvla,noforce,100,45,0.45,63,301+302
+topwrist,act,force,100,59,0.59,65,301+302
+topwrist,act,noforce,100,59,0.59,69,301+302
+topwrist,smolvla,force,100,81,0.81,85,301+302
+topwrist,smolvla,noforce,100,87,0.87,87,301+302

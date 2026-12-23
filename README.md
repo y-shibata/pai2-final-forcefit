@@ -4,16 +4,18 @@ Physical AI 応用編2 最終課題。UR3e ＋ Robotiq 2F-85 で爪つきコネ�
 「カメラから受け側が見えなくなるとき、力覚を入力にした学習ははめ込みを仕上げられるか」を調べる。
 
 - `scripts/` : 評価（`snap_rollout_batch.py`）・お手本役・推論サーバー（`policy_server.py`）・部品づくり・データ変換・学習と集計
-- `assets/`  : 自作の爪つきコネクタのモデル。ロボットのモデル `ur3e_2f85.usda` は `scripts/build_ur3e_2f85.py` で Isaac Sim の公式モデルから作る（同梱しない）
+- `assets/`  : 自作の爪つきコネクタのモデル。[ロボットのモデル](#使ったソフトと版)は同梱しない
+- `results/` : [E2 の評価結果](#評価結果)をまとめた CSV
 
 最初のコミットは、2026 年 11 月に作った試作をそのまま取り込んだもの。学習済みの重み・データ・第三者のコードは含めない。
 結果はシミュレーターの中だけのもので、実機では確かめていない。
+このリポジトリのライセンスは [MIT](LICENSE)。
 
 学習環境にも、推論サーバーを起動する Python（`LEROBOT_PY`）の環境にも、LeRobot 0.7.1 を入れる。
 0.7.0 で作った `.venv-lerobot` は削除して作り直す。`scripts/cloud_train.sh` は LeRobot の版が 0.7.1 と異なると停止する。
 ACT・SmolVLA・Diffusion Policy・X-VLA・π0.5 の学習スクリプトは、`--trackio.enable=false` で Trackio による学習の記録を止める。
 
-これまでの評価（E0〜E2）は Isaac Lab 2.3.2 と LeRobot 0.7.0 で行った。Isaac Lab 3.1.0 で改めて評価し、結果を取り直す。
+当初の評価（E0〜E2）は Isaac Lab 2.3.2 と LeRobot 0.7.0 で行った。E2 は Isaac Lab 3.1.0 で再評価し、[評価結果](#評価結果)にまとめた。
 2.3.2 向けのコードは Git の履歴に残っている（タグ名は `isaaclab-2.3.2` を予定）。
 
 ## シミュレーターの起動
@@ -71,7 +73,7 @@ E2 の評価とお手本集め（`scripts/adm_run.sh`）では、`$ISAACLAB_DIR`
 ### 評価環境と重みの置き場
 
 E2 の評価では、相対パスはリポジトリ直下を基準に絶対パスへ変換する。
-評価とお手本集めの前に、利用者が NVIDIA の使用許諾とプライバシーに関する条件を確認し、同意する場合に限り表の末尾の 3 変数を自分で設定する。
+評価とお手本集めの前に、利用者は Isaac Sim の配布元が定める使用許諾とプライバシーに関する条件を確認する。同意する場合に限り、表の末尾の 3 変数を自分で設定する。
 スクリプトはその値を子プロセスに引き継ぐ。1 つでも未設定なら起動しない。
 
 | 環境変数 | 用途 | 既定値 |
@@ -234,3 +236,88 @@ python3 scripts/agg_e2.py out/e2 --out out/e2/summary.csv --pair_out out/e2/pair
 `hood` と `hood_more` の SmolVLA は配置名 `hoodwrist` でまとめる。種 301・302 の結果がそろうと力覚あり・なし各 100 回で 100 組、種 301〜304 がそろうと各 200 回で 200 組を比較する。
 両方の CSV の `group` 列で、`hood_latch` は `hoodk2000` と `hoodk6000` に、`hood_mix` は `hoodmixk2000`、`hoodmixk4000`、`hoodmixk6000` に分ける。種 301・302 がそろうと、配置ごとに力覚あり・なし各 100 回で 100 組を比較する。
 対の比較は、`snap_rollout_batch.py` が同じ種・同じ回番号なら同じ初期条件を作ることを前提にしている。
+
+## 評価結果
+
+Isaac Lab 3.1.0 で E2 を再評価し、差し込み側の部品ごとに集計した。物理エンジンは全条件で `ovphysx`（`--physics` の既定値）を使った。
+評価時の画像、学習データ、重みは容量が大きいため同梱しない。
+
+| 差し込み側 | 成功数と成功率 | 力覚あり・なしの対の比較 |
+| --- | --- | --- |
+| 胴なし | [`results/e2_nohood.csv`](results/e2_nohood.csv) | [`results/e2_nohood_pairs.csv`](results/e2_nohood_pairs.csv) |
+| 胴つき | [`results/e2_hood.csv`](results/e2_hood.csv) | [`results/e2_hood_pairs.csv`](results/e2_hood_pairs.csv) |
+
+どの CSV でも `group` は配置名、`policy` は方策（`act` または `smolvla`）を表す。
+
+- **胴なし**の `base` は既定の位置で固定カメラと手首カメラを使う。`cut_front` と `cut_wrist` は `base` と同じ重みを使い、評価時だけ前者は固定カメラ、後者は手首カメラの画像を黒くする。
+  `top` と `topwrist` は固定カメラを真上に置く。`top` は学習時も評価時も手首カメラの画像を黒くし、`topwrist` は両方の画像をそのまま使う。
+- **胴つき**は `topwrist` と同じく真上と手首の両方の画像を使う。`hoodwrist` は学習時も評価時も爪のばねの強さが 4000 N/m。`hoodk2000` と `hoodk6000` は評価時だけ強さを変える。
+  `hoodmixk2000`、`hoodmixk4000`、`hoodmixk6000` は 2000・4000・6000 N/m のお手本を混ぜて学習する。末尾の数字は評価時の強さ（N/m）を示す。
+
+**成功数の表**の `force` 列は、力覚を入力に使う場合は `force`、使わない場合は `noforce` になる。`seeds` には評価に使った種を `+` でつないで記す。
+`episodes` は評価回数、`latched` は終了時に爪がはまっていた回数を表す。そのうち押すのをやめたと判定された回数が成功数（`success`）で、成功率（`success_rate`）は `success / episodes` で求める。
+
+**対の比較**では、同じ配置・方策で種と回番号が一致する力覚あり・なしの結果を対にする。`pairs` は対の総数、`force_only` は力覚ありだけが成功した組数、`noforce_only` は力覚なしだけが成功した組数を表す。
+
+`p_exact` は、力覚の有無で成否が分かれた組だけを対象とする両側の正確二項検定の p 値。`force_only` と `noforce_only` の合計を n、小さい方を k とする。
+成功確率 1/2 で n 回試したときに成功が k 回以下となる確率を 2 倍し、上限を 1 とする。`pairs` が 0 なら空欄になる。
+
+### SmolVLA の結果
+
+この表には SmolVLA の結果だけを載せ、ACT の結果は CSV に収めた。
+「力覚あり」「力覚なし」は成功数 / 評価回数、「ありのみ」「なしのみ」は片方だけが成功した組数を示す。
+
+| `group` | 力覚あり | 力覚なし | ありのみ | なしのみ | `p_exact` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `base` | 75/100 | 75/100 | 12 | 12 | 1.0 |
+| `cut_front` | 73/100 | 72/100 | 20 | 19 | 1.0 |
+| `cut_wrist` | 71/100 | 76/100 | 11 | 16 | 0.44206833839416504 |
+| `top` | 73/100 | 45/100 | 34 | 6 | 8.364584573428147e-06 |
+| `topwrist` | 81/100 | 87/100 | 8 | 14 | 0.28627872467041016 |
+| `hoodwrist` | 142/200 | 113/200 | 46 | 17 | 0.0003367093494662382 |
+| `hoodk2000` | 47/100 | 63/100 | 11 | 27 | 0.013852965261321515 |
+| `hoodk6000` | 57/100 | 36/100 | 28 | 7 | 0.0005082604475319386 |
+| `hoodmixk2000` | 43/100 | 43/100 | 17 | 17 | 1.0 |
+| `hoodmixk4000` | 60/100 | 39/100 | 26 | 5 | 0.00019219517707824707 |
+| `hoodmixk6000` | 58/100 | 30/100 | 33 | 5 | 4.255962267052382e-06 |
+
+### CSV の再集計
+
+胴なしの評価出力だけを `out/e2_nohood/` にまとめた場合は、次のコマンドで 2 つの CSV を作り直せる。
+
+```bash
+python3 scripts/agg_e2.py out/e2_nohood --out results/e2_nohood.csv --pair_out results/e2_nohood_pairs.csv
+```
+
+胴つきの 2 つの CSV を作るときは、`hood`、`hood_more`、`hood_latch`、`hood_mix` の 4 グループの評価出力を 1 か所にまとめて集計した。
+`hoodwrist` の SmolVLA は種 301〜304 で、それ以外は種 301・302 で評価した。
+この 4 グループの条件別ディレクトリだけを `out/e2_hood/` の直下に置くと、次のコマンドで作り直せる。
+
+```bash
+python3 scripts/agg_e2.py out/e2_hood --out results/e2_hood.csv --pair_out results/e2_hood_pairs.csv
+```
+
+## 使ったソフトと版
+
+E2 の再評価に使った環境を示す。ソフト名とモデル名のリンクから公式の配布元を確認できる。
+
+| 環境 | ソフト | 版 | 用途 |
+| --- | --- | --- | --- |
+| シミュレーター | [Isaac Sim](https://docs.isaacsim.omniverse.nvidia.com/latest/installation/download.html) | 6.3.0 | ロボットと部品の動作の再現、カメラ画像の生成 |
+| シミュレーター | [Isaac Lab](https://github.com/isaac-sim/IsaacLab) | 3.1.0 | お手本の収集と方策の並列評価 |
+| シミュレーター | [ovphysx](https://pypi.org/project/ovphysx/) | 0.8.1 | E2 の再評価で全条件に使った物理エンジン |
+| シミュレーター | [Newton](https://github.com/newton-physics/newton) | 1.9.0 | シミュレーターの環境に入っている依存ライブラリ |
+| シミュレーター | [warp-lang](https://pypi.org/project/warp-lang/) | 1.20.1 | シミュレーターの環境に入っている依存ライブラリ |
+| シミュレーター | [PyTorch](https://pytorch.org/get-started/locally/) | 2.11.0（CUDA 13.0 向け） | ロボットの状態や動作の計算 |
+| 学習・推論 | [LeRobot](https://github.com/huggingface/lerobot) | 0.7.1 | ACT と SmolVLA の学習（`top`、`topwrist`、胴つきの全配置）と推論（全条件）。SmolVLA は [`lerobot/smolvla_base`](https://huggingface.co/lerobot/smolvla_base) の重みから追加学習 |
+| 学習・推論 | [PyTorch](https://pytorch.org/get-started/locally/) | 2.15.0 | 方策の学習・推論の計算 |
+
+`base`、`cut_front`、`cut_wrist` では試作時に学習した重みを使った。その学習時の LeRobot の版はこの表の対象外とした。
+
+このほか、スクリプトでは次の方策とロボットのモデルを扱う。
+
+- [ForceVLA](https://github.com/ft-robotic/ForceVLA) では、手首の力とトルクを入力に加えて方策の学習・推論を行う。
+- [openpi](https://github.com/Physical-Intelligence/openpi) は π0.5 の参照実装。`scripts/train_pi05.sh` では LeRobot 版の重み [`lerobot/pi05_base`](https://huggingface.co/lerobot/pi05_base) から追加学習する。
+- [Universal Robots UR3e と Robotiq 2F-85](https://docs.isaacsim.omniverse.nvidia.com/latest/assets/usd_assets_robots_manipulator.html) はそれぞれ腕とグリッパーに使う。`scripts/build_ur3e_2f85.py` で Isaac Sim の公式のモデルをつなぎ、`ur3e_2f85.usda` を作る。
+
+各ソフトとモデルの利用条件は、それぞれの配布元の定めに従う。

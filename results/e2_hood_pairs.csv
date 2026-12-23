@@ -1,0 +1,8 @@
+group,policy,pairs,force_only,noforce_only,p_exact
+hoodk2000,smolvla,100,11,27,0.013852965261321515
+hoodk6000,smolvla,100,28,7,0.0005082604475319386
+hoodmixk2000,smolvla,100,17,17,1.0
+hoodmixk4000,smolvla,100,26,5,0.00019219517707824707
+hoodmixk6000,smolvla,100,33,5,4.255962267052382e-06
+hoodwrist,act,100,9,9,1.0
+hoodwrist,smolvla,200,46,17,0.0003367093494662382

@@ -1,0 +1,9 @@
+group,policy,pairs,force_only,noforce_only,p_exact
+base,act,100,11,4,0.11846923828125
+base,smolvla,100,12,12,1.0
+cut_front,smolvla,100,20,19,1.0
+cut_wrist,smolvla,100,11,16,0.44206833839416504
+top,act,100,9,14,0.4048728942871094
+top,smolvla,100,34,6,8.364584573428147e-06
+topwrist,act,100,9,9,1.0
+topwrist,smolvla,100,8,14,0.28627872467041016

@@ -1,0 +1,15 @@
+group,policy,force,episodes,success,success_rate,latched,seeds
+hoodk2000,smolvla,force,100,47,0.47,51,301+302
+hoodk2000,smolvla,noforce,100,63,0.63,69,301+302
+hoodk6000,smolvla,force,100,57,0.57,59,301+302
+hoodk6000,smolvla,noforce,100,36,0.36,46,301+302
+hoodmixk2000,smolvla,force,100,43,0.43,54,301+302
+hoodmixk2000,smolvla,noforce,100,43,0.43,60,301+302
+hoodmixk4000,smolvla,force,100,60,0.6,66,301+302
+hoodmixk4000,smolvla,noforce,100,39,0.39,57,301+302
+hoodmixk6000,smolvla,force,100,58,0.58,63,301+302
+hoodmixk6000,smolvla,noforce,100,30,0.3,49,301+302
+hoodwrist,act,force,100,25,0.25,43,301+302
+hoodwrist,act,noforce,100,25,0.25,46,301+302
+hoodwrist,smolvla,force,200,142,0.71,152,301+302+303+304
+hoodwrist,smolvla,noforce,200,113,0.565,128,301+302+303+304
